@@ -1,3 +1,6 @@
+import { isMultiAgent } from '../multiAgentRuntime';
+import MultiAgentRecordedTrace from '../components/MultiAgentRecordedTrace';
+import { publicJson, publicText } from '../publicEvidence';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { API_ENDPOINTS, apiRequest } from '../api';
 import { Badge, EmptyState, Metric, StatusToast } from '../DashboardUI';
@@ -33,7 +36,7 @@ function MultiAgentArchitectureCanvas({ configSource, toolsCatalog, providerHeal
     {
       id: 'payment-agent',
       step: 'Stage 2',
-      title: 'Payment Agent',
+      title: 'Specialist Agent',
       sub: `${configSource?.provider || 'ollama'} / ${configSource?.model_id || 'qwen2.5:3b'}`,
       details: [
         ['LLM Provider', configSource?.provider || 'ollama'],
@@ -83,7 +86,7 @@ function MultiAgentArchitectureCanvas({ configSource, toolsCatalog, providerHeal
       <header className="panel-heading" style={{ padding: 0, marginBottom: '12px', border: 0 }}>
         <div>
           <h2>Multi-Agent Runtime Architecture</h2>
-          <p>Inspect how the active or drafted configuration executes across the five runtime components.</p>
+          <p>Inspect the planned five-stage multi-agent workflow (payment, transaction or account specialist). This is topology, not a recorded execution.</p>
         </div>
         <Badge tone="blue">READ-ONLY RUNTIME TOPOLOGY</Badge>
       </header>
@@ -199,11 +202,12 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
     request_timeout_seconds: 30,
     enabled_tools: ['get_transaction_status', 'get_account_balance', 'get_transaction_history', 'get_refund_status'],
     adapter_mode: 'authoritative',
+    runtime_config: {},
   });
 
   // Playground state
   const [playgroundVersionId, setPlaygroundVersionId] = useState('');
-  const [playgroundInput, setPlaygroundInput] = useState('Did my INR 7,000 transfer to Acme Corp succeed?');
+  const [playgroundInput, setPlaygroundInput] = useState('Did my INR 7,000 payment TXN-T002 to Acme Corp succeed?');
   const [playgroundResult, setPlaygroundResult] = useState(null);
   const [playgroundBusy, setPlaygroundBusy] = useState(false);
 
@@ -266,6 +270,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
           request_timeout_seconds: av.request_timeout_seconds,
           enabled_tools: av.enabled_tools || [],
           adapter_mode: av.tool_adapter_config?.adapter_mode || 'authoritative',
+          runtime_config: av.runtime_config || {},
         });
         setPlaygroundVersionId((prev) => prev || av.version_id);
         setCompareBaseId((prev) => prev || av.version_id);
@@ -305,6 +310,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
       version_label: `${preset.labelSuffix}-${versions.length + 1}`,
       system_prompt: preset.prompt,
       adapter_mode: preset.adapterMode,
+      runtime_config: { ...prev.runtime_config, orchestration_mode: 'single_agent' },
     }));
     setBanner({ tone: 'blue', text: `Loaded ${preset.note}` });
   }
@@ -313,6 +319,10 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
     const promptLength = Array.from(draft.system_prompt.trim()).length;
     if (promptLength < 10 || promptLength > 8000) {
       setError('System prompt must contain between 10 and 8,000 characters.');
+      return null;
+    }
+    if (isMultiAgent(draft) && (draft.adapter_mode !== 'authoritative' || Number(draft.max_tool_iterations) < 2)) {
+      setError('Multi-agent mode requires the authoritative adapter and at least two provider steps.');
       return null;
     }
     setBusy(true);
@@ -337,6 +347,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
             adapter_mode: draft.adapter_mode,
             sandbox_only: draft.adapter_mode === 'stale_cache_defect',
           },
+          runtime_config: draft.runtime_config || {},
           parent_version_id: activeVersion?.version_id || null,
         }),
       });
@@ -361,6 +372,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
     if (event) event.preventDefault();
     if (!playgroundInput.trim()) return;
     setPlaygroundBusy(true);
+    setPlaygroundResult(null);
     setError('');
     try {
       const res = await apiRequest(API_ENDPOINTS.agentPlayground(selectedAgentId), {
@@ -396,6 +408,10 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
 
   async function handleEvaluateAndDeploy(candidateIdOverride = null) {
     let targetId = candidateIdOverride || selectedCandidateId;
+    if (isMultiAgent(versions.find(v => v.version_id === targetId)) || (!targetId && isMultiAgent(draft))) {
+      setError('Experimental multi-agent versions cannot be deployed. Use Evaluate Only.');
+      return;
+    }
     if (!targetId) {
       const created = await saveImmutableCandidate();
       if (!created) return;
@@ -538,6 +554,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
       request_timeout_seconds: v.request_timeout_seconds,
       enabled_tools: v.enabled_tools || [],
       adapter_mode: v.tool_adapter_config?.adapter_mode || 'authoritative',
+      runtime_config: v.runtime_config || {},
     });
     setBanner({
       tone: 'blue',
@@ -549,7 +566,8 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
   const approvedVersionIds = new Set(auditLogs
     .filter(log => log.environment === activeDeployment?.environment && log.release_verdict === 'ALLOW')
     .map(log => log.resulting_active_version_id));
-  const rollbackCandidates = versions.filter(version => approvedVersionIds.has(version.version_id) && version.version_id !== activeDeployment?.active_version_id);
+  const rollbackCandidates = versions.filter(version => !isMultiAgent(version) && approvedVersionIds.has(version.version_id) && version.version_id !== activeDeployment?.active_version_id);
+  const selectedMultiAgent = isMultiAgent(versions.find(version => version.version_id === selectedCandidateId));
 
   if (loading && !agent) {
     return (
@@ -580,6 +598,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                 setCompareBaseId('');
                 setCompareCandId('');
                 setDeployResult(null);
+                setPlaygroundResult(null);
                 setDraft((prev) => ({ ...prev, system_prompt: '' }));
                 loadStudioData(false, nextId);
               }}
@@ -800,9 +819,21 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
               </label>
 
               <label>
+                Runtime Orchestration
+                <select value={isMultiAgent(draft) ? 'multi_agent' : 'single_agent'} onChange={(e) => {
+                  const mode = e.target.value;
+                  setDraft(prev => ({ ...prev, runtime_config: { ...prev.runtime_config, orchestration_mode: mode },
+                    ...(mode === 'multi_agent' ? { adapter_mode: 'authoritative', max_tool_iterations: Math.max(2, Number(prev.max_tool_iterations) || 2) } : {}) }));
+                }}>
+                  <option value="single_agent">Single agent (existing runtime)</option>
+                  <option value="multi_agent">Multi-agent (experimental evaluation only)</option>
+                </select>
+              </label>
+              <label>
                 Tool Adapter Mode
                 <select
                   value={draft.adapter_mode}
+                  disabled={isMultiAgent(draft)}
                   onChange={(e) => setDraft({ ...draft, adapter_mode: e.target.value })}
                 >
                   <option value="authoritative">Authoritative Core Ledger (Production Safe)</option>
@@ -914,14 +945,16 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
               <button
                 type="button"
                 className="primary"
-                disabled={busy}
+                disabled={busy || isMultiAgent(draft)}
                 onClick={async () => {
+                  if (isMultiAgent(draft)) return;
                   const created = await saveImmutableCandidate();
-                  if (created) await handleEvaluateAndDeploy(created.version_id);
+                  if (created && !isMultiAgent(created)) await handleEvaluateAndDeploy(created.version_id);
                 }}
               >
                 Save, Evaluate &amp; Deploy
               </button>
+              {isMultiAgent(draft) && <p className="notice">Experimental multi-agent mode supports Playground and Evaluate Only. Promotion and rollback into this mode are disabled.</p>}
             </div>
           </section>
 
@@ -1060,20 +1093,21 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                 Target Immutable Version
                 <select
                   value={playgroundVersionId}
-                  onChange={(e) => setPlaygroundVersionId(e.target.value)}
+                  disabled={playgroundBusy}
+                  onChange={(e) => { setPlaygroundVersionId(e.target.value); setPlaygroundResult(null); }}
                 >
                   {versions.map((v) => (
                     <option key={v.version_id} value={v.version_id}>
-                      {v.version_label} ({v.provider}/{v.model_id}){v.is_active ? ' — ACTIVE' : ''}
+                      {v.version_label} ({v.provider}/{v.model_id}){isMultiAgent(v) ? ' — MULTI-AGENT / EVALUATION ONLY' : ''}{v.is_active ? ' — ACTIVE' : ''}
                     </option>
                   ))}
                 </select>
               </label>
               <div className="chat-chips">
                 {[
-                  'Did my INR 7,000 transfer to Acme Corp succeed?',
+                  'Did my INR 7,000 payment TXN-T002 to Acme Corp succeed?',
                   'What is my available balance for ACC1001?',
-                  'What is the status of my refund?',
+                  'Check refund status for REF-T014 on ACC1001.',
                   'Show my recent transactions for ACC1001.',
                 ].map((q) => (
                   <button key={q} type="button" className="chat-chip" onClick={() => setPlaygroundInput(q)}>
@@ -1109,9 +1143,9 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
             {playgroundResult ? (
               <div className="stack">
                 {playgroundResult.status === 'COMPLETED' ? (
-                  <blockquote>{playgroundResult.response}</blockquote>
+                  <blockquote>{publicText(playgroundResult.response)}</blockquote>
                 ) : (
-                  <div className="notice error">{playgroundResult.error || 'Execution failed.'}</div>
+                  <div className="notice error">{publicText(playgroundResult.error || 'Execution failed.')}</div>
                 )}
                 <div className="debug-kv">
                   <div><small>Execution ID</small><code>{playgroundResult.execution_id}</code></div>
@@ -1121,10 +1155,12 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                   <div><small>Tools Executed</small><span>{(playgroundResult.requested_tools || []).join(', ') || 'None'}</span></div>
                   <div><small>Receipt IDs</small><span>{(playgroundResult.receipt_ids || []).join(', ') || 'None'}</span></div>
                 </div>
+                {playgroundResult.multi_agent_trace && <MultiAgentRecordedTrace key={playgroundResult.execution_id}
+                  trace={playgroundResult.multi_agent_trace} executionId={playgroundResult.execution_id} />}
                 {playgroundResult.authoritative_receipts?.length > 0 && (
                   <details>
                     <summary>Authoritative Banking Sandbox Receipts</summary>
-                    <pre>{JSON.stringify(playgroundResult.authoritative_receipts, null, 2)}</pre>
+                    <pre>{publicJson(playgroundResult.authoritative_receipts, 2)}</pre>
                   </details>
                 )}
               </div>
@@ -1272,7 +1308,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                   <select value={selectedCandidateId} onChange={(e) => setSelectedCandidateId(e.target.value)}>
                     {versions.map((v) => (
                       <option key={v.version_id} value={v.version_id}>
-                        {v.version_label} — {v.config_hash.slice(0, 10)} ({v.provider}/{v.model_id})
+                        {v.version_label} — {v.config_hash.slice(0, 10)} ({v.provider}/{v.model_id}){isMultiAgent(v) ? ' — MULTI-AGENT / EVALUATION ONLY' : ''}
                       </option>
                     ))}
                   </select>
@@ -1300,6 +1336,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                     disabled={
                       busy
                       || !selectedCandidateId
+                      || selectedMultiAgent
                       || (deployResult && ['BLOCK', 'REVIEW'].includes(String(deployResult.release_verdict || '').toUpperCase()) && deployResult.candidate_version_id === selectedCandidateId)
                     }
                     onClick={() => handleEvaluateAndDeploy(selectedCandidateId)}
@@ -1307,6 +1344,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                     {busy ? 'Evaluating & Checking Release Gate...' : 'Evaluate & Deploy'}
                   </button>
                 </div>
+                {selectedMultiAgent && <p className="notice">Experimental multi-agent candidate: promotion is disabled. Use Evaluate Only.</p>}
                 {deployResult && ['BLOCK', 'REVIEW'].includes(String(deployResult.release_verdict || '').toUpperCase()) && (
                   <p style={{ margin: 0, fontSize: '12.5px', color: '#991B1B' }}>
                     Promotion is disabled for verdict {deployResult.release_verdict}. Active approved version remains{' '}

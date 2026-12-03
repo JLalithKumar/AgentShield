@@ -25,6 +25,7 @@ export const API_ENDPOINTS = {
   authLogout: `${API_BASE}/api/auth/logout`,
   evaluations: `${API_BASE}/api/evaluations`,
   evaluationDetails: (runId) => `${API_BASE}/api/evaluations/${encodeURIComponent(runId)}`,
+  evaluationResults: (runId) => `${API_BASE}/api/evaluations/${encodeURIComponent(runId)}/results`,
   evaluationTraces: (runId) => `${API_BASE}/api/evaluations/${encodeURIComponent(runId)}/traces`,
   evaluationVerdict: (runId) => `${API_BASE}/api/evaluations/${encodeURIComponent(runId)}/verdict`,
   evaluationCancel: (runId) => `${API_BASE}/api/evaluations/${encodeURIComponent(runId)}/cancel`,

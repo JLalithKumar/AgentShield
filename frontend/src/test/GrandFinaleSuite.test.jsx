@@ -36,7 +36,7 @@ function stubSuiteApi(overrides = {}) {
       return { ok: true, status: 201, headers: new Headers({ 'content-type': 'application/json' }), json: async () => ({ ...MOCK_ACTIVE_VERSION, version_id: 'ver-cand-2', version_label: 'cand-2', config_hash: 'b'.repeat(64), is_active: false }) };
     }
     if (u.endsWith('/api/agents/banking-assistant/versions')) {
-      return { ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), json: async () => [MOCK_ACTIVE_VERSION] };
+      return { ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), json: async () => (overrides.versions || [MOCK_ACTIVE_VERSION]) };
     }
     if (u.endsWith('/api/agents/banking-assistant/active-version')) {
       return { ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), json: async () => ({ deployment_id: 'DEP-1', version: MOCK_ACTIVE_VERSION }) };
@@ -232,6 +232,34 @@ describe('Three-Workspace Grand Finale Suite', () => {
     await user.click(screen.getByRole('button', { name: /^deployments$/i }));
     await user.click(screen.getByRole('button', { name: /^evaluate & deploy$/i }));
     expect(await screen.findByText(/promotion is disabled for verdict review/i)).toBeInTheDocument();
+  });
+
+  it('saves an explicit multi-agent runtime config and disables draft promotion', async () => {
+    const user = userEvent.setup();
+    const fetchMock = stubSuiteApi();
+    render(<App initialView="studio:configure" />);
+    const mode = await screen.findByLabelText('Runtime Orchestration');
+    await user.selectOptions(mode, 'multi_agent');
+    expect(screen.getByLabelText('Tool Adapter Mode')).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Save, Evaluate & Deploy' })).toBeDisabled();
+    await user.click(screen.getByRole('button', { name: 'Save Immutable Candidate' }));
+    await waitFor(() => {
+      const request = fetchMock.mock.calls.find(([url, init]) => String(url).endsWith('/versions') && init?.method === 'POST');
+      expect(request).toBeDefined();
+      expect(JSON.parse(request[1].body).runtime_config.orchestration_mode).toBe('multi_agent');
+      expect(JSON.parse(request[1].body).tool_adapter_config.adapter_mode).toBe('authoritative');
+    });
+  });
+
+  it('disables deployment for a saved multi-agent version even without a prior verdict', async () => {
+    const user = userEvent.setup();
+    const multi = { ...MOCK_ACTIVE_VERSION, version_id: 'ver-multi', version_label: 'multi', is_active: false,
+      runtime_config: { orchestration_mode: 'multi_agent' } };
+    stubSuiteApi({ versions: [MOCK_ACTIVE_VERSION, multi] });
+    render(<App initialView="studio:deployments" />);
+    await user.selectOptions(await screen.findByLabelText('Immutable Candidate Version'), 'ver-multi');
+    expect(screen.getByRole('button', { name: 'Evaluate & Deploy' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Evaluate Only (Release Gate)' })).toBeEnabled();
   });
 
   it('displays severity distribution chart, search filter, and Multi-Agent Trace Explorer timeline', async () => {

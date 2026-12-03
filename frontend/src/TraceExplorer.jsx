@@ -1,10 +1,12 @@
+import { recordedMultiAgentEvents } from './multiAgentRuntime';
+import MultiAgentRecordedTrace from './components/MultiAgentRecordedTrace';
 import { useEffect, useRef, useState } from 'react';
 import { publicEvidence, publicJson, publicText as sanitizePublicText } from './publicEvidence';
 import { API_ENDPOINTS, apiRequest } from './api';
 import Icon from './Icon';
 import { Badge, EmptyState, RunInfo } from './DashboardUI';
 import EvidencePanel from './EvidencePanel';
-import { severityTone, verdict } from './runDisplay';
+import { severityTone, verdict, statusClass } from './runDisplay';
 
 function CriticalRegressionAlert({ row }) {
   if (!row?.is_new_regression && verdict(row) !== 'FAIL') return null;
@@ -135,6 +137,7 @@ function ExecutionRecord({ executionId }) {
             <div key={label}><small>{label}</small><span>{sanitizePublicText(value)}</span></div>
           ))}
         </div>
+        {record.multi_agent_trace && <MultiAgentRecordedTrace trace={record.multi_agent_trace} executionId={record.execution_id} label="Persisted runtime replay" />}
         {record.authoritative_receipts?.length > 0 && <details><summary>Authoritative receipts</summary><pre>{publicJson(record.authoritative_receipts, 2)}</pre></details>}
       </details>}
     </div>
@@ -368,7 +371,7 @@ function ExecutionTimeline({ events, row, run, source }) {
                     <div className="timeline-meta" style={{ flexWrap: 'wrap' }}>
                       <strong>{ev.event_type?.replace(/_/g, ' ') || ev.title}</strong>
                       <Badge tone="blue">{ev.component}</Badge>
-                      <Badge tone={ev.status === 'VIOLATION' ? 'danger' : (ev.status === 'INCONCLUSIVE' ? 'warning' : 'success')}>
+                      <Badge tone={statusClass(ev.status === 'VIOLATION' ? 'FAILED' : ev.status)}>
                         {ev.status}
                       </Badge>
                       <Badge tone={ev.execution_mode === 'live' ? 'blue' : 'neutral'}>
@@ -387,7 +390,7 @@ function ExecutionTimeline({ events, row, run, source }) {
           <div className="ma-inspector" role="region" aria-label="Selected timeline step details">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', flexWrap: 'wrap', gap: '8px' }}>
               <strong>Step {activeStep.sequence_number}: {activeStep.component} — {activeStep.event_type?.replace(/_/g, ' ')}</strong>
-              <Badge tone={activeStep.status === 'VIOLATION' ? 'danger' : 'neutral'}>{activeStep.status}</Badge>
+              <Badge tone={statusClass(activeStep.status === 'VIOLATION' ? 'FAILED' : activeStep.status)}>{activeStep.status}</Badge>
             </div>
             <div className="debug-kv">
               <div><small>Input Summary</small><span>{sanitizePublicText(activeStep.input_summary || 'See event metadata')}</span></div>
@@ -454,7 +457,13 @@ export default function TraceExplorer({ run, source, selected, onSelect, onPrevi
       <div className="stack">
         <CriticalRegressionAlert row={selected} run={run} />
         <EvidencePanel row={selected} run={run} />
-        <ExecutionTimeline key={`${run.run_id}-${selected?.scenario_id}`} events={selected?.execution_events} row={selected} run={run} source={source} />
+        {source === 'api' && run.traceReplayUnavailable && <p className="notice" role="status">Saved runtime replay could not be retrieved. Reopen this evaluation in History to retry.</p>}
+        {source === 'api' && selected?.multi_agent_trace && <p className="notice">Experimental multi-agent execution — evaluation only; deployment is disabled.</p>}
+        <ExecutionTimeline key={`${run.run_id}-${selected?.scenario_id}`} events={source === 'api' && selected?.multi_agent_trace
+          ? recordedMultiAgentEvents(selected.multi_agent_trace, selected.execution_id) : selected?.execution_events} row={selected} run={run} source={source} />
+        {source === 'api' && selected?.baseline_multi_agent_trace && <section className="panel card-padded"><MultiAgentRecordedTrace
+          key={selected.baseline_multi_agent_trace.summary?.execution_id} trace={selected.baseline_multi_agent_trace}
+          executionId={selected.baseline_multi_agent_trace.summary?.execution_id} label="Baseline recorded multi-agent execution" /></section>}
       </div>
     </div>
   </div>;

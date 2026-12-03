@@ -1,3 +1,4 @@
+import { enrichLiveRun, isMultiAgent } from './multiAgentRuntime';
 import { useEffect, useRef, useState } from 'react';
 import Icon from './Icon';
 import { Badge, EmptyState, Metric, RunInfo, ScenarioTable } from './DashboardUI';
@@ -502,7 +503,8 @@ export default function EvaluationConsole({
       }
       if (signal.aborted) return;
       if (!pollRes) throw new Error('The job is still running. Check Evaluation History for its latest status.');
-      onRunComplete?.(normalizeResponse(pollRes));
+      const enriched = await enrichLiveRun({ ...pollRes, run_id: pollRes.run_id || evalId }, signal);
+      if (!signal.aborted) onRunComplete?.(normalizeResponse(enriched));
     } catch (err) {
       if (!signal.aborted) setLiveError(err.message || 'Live evaluation execution failed.');
     } finally {
@@ -727,7 +729,7 @@ export default function EvaluationConsole({
                   <select value={liveCandId} onChange={(e) => setLiveCandId(e.target.value)} disabled={liveBusy}>
                     {studioVersions.map((v) => (
                       <option key={v.version_id} value={v.version_id}>
-                        {v.version_label} ({v.provider}/{v.model_id})
+                        {v.version_label} ({v.provider}/{v.model_id}){isMultiAgent(v) ? ' — MULTI-AGENT / EVALUATION ONLY' : ''}
                       </option>
                     ))}
                   </select>

@@ -7,6 +7,7 @@ import AuthModal from './AuthModal';
 import Icon from './Icon';
 import WorkspaceHub from './WorkspaceHub';
 import { API_ENDPOINTS, getCsrfToken } from './api';
+import { enrichLiveRun, isLiveRun } from './multiAgentRuntime';
 import './App.css';
 import './trace-enhancements.css';
 import './enterprise.css';
@@ -420,7 +421,7 @@ export default function App({ initialView, initialUser }) {
   async function openHistory(saved) {
     historyDetailRef.current?.abort();
     setHistoryError('');
-    if (saved.results && saved.results.length > 0) {
+    if (saved.results && saved.results.length > 0 && !isLiveRun(saved)) {
       showRun(saved, 'api');
       setCandidate(saved.candidate_version);
       switchWorkspace('shield', 'trace');
@@ -433,7 +434,7 @@ export default function App({ initialView, initialUser }) {
     try {
       const resp = await fetch(API_ENDPOINTS.evaluationDetails(saved.run_id), { credentials: 'include', signal: controller.signal });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const fullRun = normalizeResponse(await resp.json());
+      const fullRun = normalizeResponse(await enrichLiveRun(await resp.json(), controller.signal));
       if (controller.signal.aborted) return;
       showRun(fullRun, 'api');
       setCandidate(fullRun.candidate_version);
