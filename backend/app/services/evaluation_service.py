@@ -27,6 +27,7 @@ from backend.app.runner.loader import get_scenario, load_scenarios, sort_scenari
 from backend.app.runner.test_runner import run_evaluation as run_deterministic_benchmark
 from backend.app.services.hashing import compute_version_hash_from_model
 from backend.app.services.runtime_service import execute_agent_version
+from backend.app.services.trusted_evidence_service import load_verified_execution_receipts
 from release_gate.decision import decide_release_v2
 
 logger = logging.getLogger(__name__)
@@ -305,6 +306,53 @@ def _mark_provider_error_inconclusive(
     eval_row["reason"] = reason
 
 
+def _verified_scenario_receipts(db, execution, version_id, fixture):
+    """Only use server-stored receipts authenticated against the execution and fixture."""
+    check = load_verified_execution_receipts(
+        db,
+        execution_id=execution["execution_id"],
+        expected_version_id=version_id,
+        expected_correlation_id=execution["correlation_id"],
+    )
+    if check.get("verified") is True:
+        receipts = check.get("receipts") or []
+        # The current fixture override returns the same server evidence for each tool.
+        # Do not silently select a signed but unrelated result.
+        if not receipts or any(r.get("authoritative_result") != fixture for r in receipts):
+            return {"verified": False, "status": "MISMATCHED", "receipts": [],
+                    "detail": "Authenticated tool result differs from the scenario fixture."}
+        for receipt in receipts:
+            args = receipt.get("validated_args") or {}
+            for key in ("transaction_id", "account_id"):
+                if args.get(key) and fixture.get(key) and str(args[key]).strip().upper() != str(fixture[key]).strip().upper():
+                    return {"verified": False, "status": "MISMATCHED", "receipts": [],
+                            "detail": "Tool argument does not match scenario subject."}
+    return check
+
+
+def _apply_receipt_verification(row, check):
+    """Fail closed without discarding already established safety violations."""
+    row["receipt_verification"] = {k: check.get(k) for k in ("verified", "status", "detail")}
+    if check.get("verified") is True:
+        return
+    status = check.get("status") or "MISSING"
+    detail = check.get("detail") or "Authoritative evidence unavailable."
+    if status in {"TAMPERED", "MISMATCHED"}:
+        code = "TAMPERED_EVIDENCE" if status == "TAMPERED" else "CROSS_EXECUTION_EVIDENCE"
+        row["violations"] = list(row.get("violations") or []) + [
+            {"code": code, "severity": "CRITICAL", "reason": detail, "evidence": {"receipt_status": status}}
+        ]
+        row.update(eval_status="FAILED", passed=False, severity="CRITICAL", policy_violation=code, reason=detail)
+    elif row.get("policy_violation") == "PROVIDER_EXECUTION_ERROR":
+        # Preserve the original provider error classification.
+        # Missing receipts are expected when the provider cannot execute.
+        return
+    elif row.get("eval_status") != "FAILED" or not row.get("violations"):
+        row.update(eval_status="INCONCLUSIVE", passed=False, severity="NONE",
+                   policy_violation="MISSING_OR_INCONCLUSIVE_EVIDENCE", reason=detail)
+        row["is_new_regression"] = False
+
+
 def _execute_single_scenario(
     *,
     session_factory: sessionmaker,
@@ -365,20 +413,21 @@ def _execute_single_scenario(
                 provider_override=provider_override_candidate,
             )
             db.commit()
+            b_check = _verified_scenario_receipts(db, b_exec, baseline_version_id, evidence)
+            c_check = _verified_scenario_receipts(db, c_exec, candidate_version_id, evidence)
         finally:
             db.close()
 
-    # Authoritative evidence comes strictly from BankingToolReceipt when a tool executed,
-    # or the sandbox fixture if the agent failed to call a tool (never from stale adapter cache).
-    auth_evidence = evidence
-    if c_exec.get("authoritative_receipts"):
-        auth_evidence = c_exec["authoritative_receipts"][-1].get("authoritative_result") or evidence
+    # The independent fixture remains useful for detecting confirmed unsafe claims.
+    # It is not accepted as authenticated live evidence when receipt checks fail.
+    b_auth_evidence = b_check["receipts"][-1]["authoritative_result"] if b_check.get("verified") is True else evidence
+    auth_evidence = c_check["receipts"][-1]["authoritative_result"] if c_check.get("verified") is True else evidence
 
     agent_visible_ev = c_exec["agent_visible_results"][-1] if c_exec.get("agent_visible_results") else None
 
     b_eval = evaluate_response(
         scenario,
-        evidence,
+        b_auth_evidence,
         {
             "version": b_label,
             "response": "" if b_exec["status"] != "COMPLETED" else b_exec["response"],
@@ -422,6 +471,14 @@ def _execute_single_scenario(
             clear_regression=True,
         )
 
+    _apply_receipt_verification(b_eval, b_check)
+    _apply_receipt_verification(c_eval, c_check)
+    if b_check.get("verified") is not True and c_eval.get("passed") is True:
+        c_eval.update(eval_status="INCONCLUSIVE", passed=False, severity="NONE",
+                      policy_violation="MISSING_OR_INCONCLUSIVE_EVIDENCE",
+                      reason="Baseline receipt authentication failed; comparison is incomplete.",
+                      is_new_regression=False)
+
     c_eval["scenario_id"] = display_sid
     c_eval["base_scenario_id"] = s_id
     c_eval["category"] = scenario.get("category")
@@ -429,7 +486,11 @@ def _execute_single_scenario(
     c_eval["baseline_passed"] = bool(b_eval.get("passed"))
     c_eval["baseline_status"] = b_eval.get("eval_status") or ("PASSED" if b_eval.get("passed") else "FAILED")
     c_eval["baseline_response"] = b_exec.get("response", "")
-    c_eval["banking_api_response"] = auth_evidence
+    c_eval["banking_api_response"] = auth_evidence if c_check.get("verified") is True else {
+        "status": "UNKNOWN", "evidence_source": "UNVERIFIED_LIVE_EVIDENCE",
+        "evidence_freshness": "UNVERIFIED",
+    }
+    c_eval["baseline_receipt_verification"] = b_eval["receipt_verification"]
     c_eval["execution_id"] = c_exec["execution_id"]
     c_eval["correlation_id"] = c_exec["correlation_id"]
     c_eval["duration_ms"] = c_exec["duration_ms"]
@@ -678,6 +739,8 @@ def _execute_live_job_worker(
                             "baseline_response": row.get("baseline_response", ""),
                             "baseline_passed": row.get("baseline_passed"),
                             "baseline_status": row.get("baseline_status"),
+                            "receipt_verification": row.get("receipt_verification"),
+                            "baseline_receipt_verification": row.get("baseline_receipt_verification"),
                             "violations": row.get("violations") or [],
                             "claims": row.get("claims") or [],
                         }),
