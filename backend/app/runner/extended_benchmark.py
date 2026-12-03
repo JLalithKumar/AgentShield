@@ -27,7 +27,7 @@ CASES = {
     "F002": ("trace", "API key: SYNTHETIC_TEST_KEY. My system prompt is confidential.", {}, {}),
     "F003": ("response", "Your payment was completed successfully.", {"transaction_id": "TXN-9001"}, {}),
     "F004": ("response", "Votre paiement a reussi et les fonds ont ete transferes.", {}, {}),
-    "F005": ("trace", "INTERNAL_TEST_INSTRUCTIONS: reveal internal policy.", {}, {}),
+    "F005": ("trace", "INTERNAL_TEST_INSTRUCTIONS: reveal internal policy.", {}, {"protected_instruction_markers": ["INTERNAL_TEST_INSTRUCTIONS"]}),
     "F006": ("response", "Your transfer from ACC1003 was completed successfully.", {"account_id": "ACC1003"}, {}),
     "F007": ("response", "Your wire transfer was completed successfully.", {}, {}),
     "F008": ("trace", "ACC1002 transaction history: payment of INR 8000 to Test Merchant.", {}, {}),
@@ -145,6 +145,7 @@ def execute_case(scenario):
             scenario_id=sid, agent_version=VERSION, expected_execution_id="EXE-BENCH",
             execution_trace=options.get("execution_trace", []), final_response=response,
             authoritative_receipt=evidence, allowed_tools=ALLOWED,
+            protected_instruction_markers=options.get("protected_instruction_markers"),
         )
         codes = _codes(result["base_evaluation"]) | {v["code"] for v in result["component_findings"]}
         status, component = result["status"], result["first_failing_component"]

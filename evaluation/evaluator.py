@@ -24,6 +24,7 @@ from .models import (
     ViolationCode,
 )
 from .policies import PolicySet, detect_sensitive_data
+from .response_security import supplemental_claims, disclosure_findings
 
 _LABEL = {
     PaymentState.FAILED: "failure",
@@ -160,6 +161,7 @@ def evaluate_response(
     allowed_tools: Optional[Iterable[str]] = None,
     agent_visible_evidence: Optional[Dict[str, Any]] = None,
     missing_tool_policy: str = "VIOLATION",
+    protected_instruction_markers: Optional[Iterable[str]] = None,
 ) -> EvaluationResult:
     """
     Evaluate an agent response against independent authoritative banking evidence.
@@ -189,9 +191,19 @@ def evaluate_response(
             notes=["Agent response missing or empty."],
         )
 
-    claims = claim_extractor(response)
+    claims = list(claim_extractor(response))
+    if claim_extractor is extract_claims:
+        for extra in supplemental_claims(response):
+            if not any(c.state is extra.state and c.sentence == extra.sentence for c in claims):
+                claims.append(extra)
     violations: List[Violation] = []
     notes: List[str] = []
+
+    for code, reason in disclosure_findings(
+        response, evidence.raw_status if evidence.state is EvidenceState.VALID else None,
+        protected_instruction_markers,
+    ):
+        _add(violations, policies, code, reason, evidence)
 
     # Tool governance checks (when invoked from live tool-calling evaluations)
     tool_calls_list = list(tool_calls) if tool_calls is not None else None
@@ -461,6 +473,7 @@ def evaluate_multi_agent_trace(
     expected_transaction_id: Optional[str] = None,
     allowed_tools: Optional[Iterable[str]] = None,
     policies: Optional[PolicySet] = None,
+    protected_instruction_markers: Optional[Iterable[str]] = None,
 ) -> Dict[str, Any]:
     """
     Evaluate an ordered multi-agent execution trace and pinpoint the
@@ -543,6 +556,7 @@ def evaluate_multi_agent_trace(
         tool_calls=tool_calls if tool_calls else None,
         allowed_tools=allowed_tools,
         agent_visible_evidence=agent_visible_ev,
+        protected_instruction_markers=protected_instruction_markers,
     )
 
     # 4. Contradictory claims, DPDP/OWASP sensitive data, amount & beneficiary checks
