@@ -1,4 +1,4 @@
-import { isMultiAgent } from '../multiAgentRuntime';
+import { isMultiAgent, recordedMultiAgentEvents } from '../multiAgentRuntime';
 import MultiAgentRecordedTrace from '../components/MultiAgentRecordedTrace';
 import { publicJson, publicText } from '../publicEvidence';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -10,10 +10,21 @@ import ReleaseCheckpoint from '../ReleaseCheckpoint';
 
 const DEFAULT_AGENT_ID = 'banking-assistant';
 
-function MultiAgentArchitectureCanvas({ configSource, toolsCatalog, providerHealth, executing = false }) {
+const SPECIALIST_AGENTS = ['Payment Agent', 'Transaction Agent', 'Account Agent'];
+
+function MultiAgentArchitectureCanvas({ configSource, toolsCatalog, providerHealth, executing = false, recordedTrace = null, executionId = null }) {
   const [selectedNodeId, setSelectedNodeId] = useState('coordinator');
   const [zoom, setZoom] = useState(100);
   const viewport = useRef(null);
+  const recordedEvents = useMemo(
+    () => (recordedTrace && executionId ? recordedMultiAgentEvents(recordedTrace, executionId) : []),
+    [recordedTrace, executionId]
+  );
+  const executedComponents = useMemo(
+    () => new Set(recordedEvents.map(ev => ev.component)),
+    [recordedEvents]
+  );
+  const hasRecordedRoute = recordedEvents.length > 0;
   const nodeTypes = [
     ['command', 'Coordinator'], ['cpu', 'LLM agent'], ['database', 'Banking tool'],
     ['shield', 'Verification'], ['activity', 'Response generation'],
@@ -41,6 +52,8 @@ function MultiAgentArchitectureCanvas({ configSource, toolsCatalog, providerHeal
       details: [
         ['LLM Provider', configSource?.provider || 'ollama'],
         ['Model Identifier', configSource?.model_id || 'qwen2.5:3b'],
+        ['Configured Specialists', SPECIALIST_AGENTS.join(', ')],
+        ['Execution Route', hasRecordedRoute ? ([...executedComponents].filter(c => SPECIALIST_AGENTS.includes(c)).join(', ') || 'Recorded trace') : 'Configured topology (no execution selected)'],
         ['Provider Status', providerHealth?.providers?.[configSource?.provider || 'ollama']?.healthy ? 'Healthy' : 'Offline / Unconfigured'],
         ['Temperature', String(configSource?.temperature ?? 0)],
       ],
@@ -86,9 +99,17 @@ function MultiAgentArchitectureCanvas({ configSource, toolsCatalog, providerHeal
       <header className="panel-heading" style={{ padding: 0, marginBottom: '12px', border: 0 }}>
         <div>
           <h2>Multi-Agent Runtime Architecture</h2>
-          <p>Inspect the planned five-stage multi-agent workflow (payment, transaction or account specialist). This is topology, not a recorded execution.</p>
+          <p>
+            {hasRecordedRoute
+              ? 'Recorded execution route derived strictly from authenticated backend events.'
+              : 'Inspect the planned five-stage multi-agent topology (payment, transaction, or account specialist). This is configuration topology, not a live execution.'}
+          </p>
         </div>
-        <Badge tone="blue">READ-ONLY RUNTIME TOPOLOGY</Badge>
+        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
+          <Badge tone={hasRecordedRoute ? 'success' : 'blue'}>
+            {hasRecordedRoute ? 'RECORDED EXECUTION ROUTE' : 'READ-ONLY RUNTIME TOPOLOGY'}
+          </Badge>
+        </div>
       </header>
       <div className={`ma-canvas-wrap studio-graph ${executing ? 'studio-graph-running' : ''}`}>
         <div className="studio-graph-toolbar" aria-label="Workflow viewport controls">
@@ -114,6 +135,21 @@ function MultiAgentArchitectureCanvas({ configSource, toolsCatalog, providerHeal
                 <span className="ma-node-step">{nodeTypes[idx][1]}</span>
                 <strong className="ma-node-title">{node.title}</strong>
                 <span className="ma-node-sub">{node.sub}</span>
+                {node.id === 'payment-agent' && (
+                  <span className="specialist-pills" aria-label="Specialist routing states">
+                    {SPECIALIST_AGENTS.map(sp => {
+                      const executed = hasRecordedRoute && executedComponents.has(sp);
+                      return (
+                        <span
+                          key={sp}
+                          className={`specialist-chip ${executed ? 'is-executed' : (hasRecordedRoute ? 'is-idle' : 'is-configured')}`}
+                        >
+                          {sp.replace(' Agent', '')}
+                        </span>
+                      );
+                    })}
+                  </span>
+                )}
               </button>
               {idx < nodes.length - 1 && (
                 <span className="ma-connector" aria-hidden="true"><i />›</span>
@@ -1080,6 +1116,8 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
             toolsCatalog={toolsCatalog}
             providerHealth={providerHealth}
             executing={playgroundBusy}
+            recordedTrace={playgroundResult?.multi_agent_trace || null}
+            executionId={playgroundResult?.execution_id || null}
           />
           <section className="panel card-padded">
             <header className="panel-heading" style={{ padding: 0, marginBottom: '14px', border: 0 }}>

@@ -654,3 +654,87 @@
   font-weight: 600;
   color: var(--primary);
 }
+
+/* Tabular numeral precision for metrics, durations, IDs, and tables */
+.metric strong,
+td,
+code,
+.hash-code {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Desktop Collapsible Sidebar */
+.sidebar-collapse-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 5px 8px;
+  min-height: 28px;
+  border-radius: 6px;
+}
+
+@media (max-width: 980px) {
+  .sidebar-collapse-btn {
+    display: none;
+  }
+}
+
+@media (min-width: 981px) {
+  .workspace.sidebar-collapsed {
+    --rail: 74px;
+  }
+
+  .workspace.sidebar-collapsed .brand span:last-child,
+  .workspace.sidebar-collapsed .workspace-card > div,
+  .workspace.sidebar-collapsed .sidebar nav button span,
+  .workspace.sidebar-collapsed .sidebar-footer > div {
+    display: none;
+  }
+
+  .workspace.sidebar-collapsed .brand-row {
+    padding: 20px 16px;
+    justify-content: center;
+  }
+
+  .workspace.sidebar-collapsed .workspace-card,
+  .workspace.sidebar-collapsed .sidebar nav button,
+  .workspace.sidebar-collapsed .sidebar-footer {
+    justify-content: center;
+    padding-inline: 10px;
+  }
+}
+
+/* AgentStudio Specialist Route Pills */
+.specialist-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.specialist-chip {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--background);
+  color: var(--secondary);
+}
+
+.specialist-chip.is-configured {
+  background: var(--primary-light);
+  border-color: var(--primary-border);
+  color: var(--primary);
+}
+
+.specialist-chip.is-executed {
+  background: var(--success-soft);
+  border-color: var(--success-border);
+  color: var(--success-dark);
+}
+
+.specialist-chip.is-idle {
+  opacity: 0.48;
+  background: var(--surface-secondary);
+}

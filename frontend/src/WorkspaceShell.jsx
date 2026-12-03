@@ -78,6 +78,7 @@ export default function WorkspaceShell({
   children,
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const toggle = useRef(null);
   const pages = WORKSPACE_PAGES[workspace] || WORKSPACE_PAGES.shield;
   const fallbackKey = Object.keys(pages)[0];
@@ -91,7 +92,7 @@ export default function WorkspaceShell({
 
   return (
     <div
-      className="workspace"
+      className={`workspace ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}
       onKeyDown={event => {
         if (expanded && event.key === 'Escape') {
           setExpanded(false);
@@ -198,6 +199,16 @@ export default function WorkspaceShell({
       <div className="stage">
         <header className="topbar" role="banner">
           <div className="topbar-navigation">
+            <button
+              type="button"
+              className="secondary sidebar-collapse-btn"
+              aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+              aria-expanded={!sidebarCollapsed}
+              onClick={() => setSidebarCollapsed(prev => !prev)}
+              title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            >
+              <Icon name="chevron" size={14} aria-hidden="true" style={{ transform: sidebarCollapsed ? 'none' : 'rotate(180deg)' }} />
+            </button>
             <nav className="breadcrumb" aria-label="Breadcrumb">
               <Icon name="command" size={15} aria-hidden="true" />
               <span>{activeWsMeta.label}</span>
@@ -235,7 +246,7 @@ export default function WorkspaceShell({
 
           <div className="topbar-actions">
             <div className="environment" role="status" aria-label="System environment">
-              <span>{workspace === 'novabank' ? 'Synthetic banking' : `${SCENARIOS.length} Banking Scenarios`}</span>
+              <span>{workspace === 'novabank' ? 'Local Sandbox · Synthetic Banking' : `Local Sandbox · ${SCENARIOS.length} Scenarios`}</span>
             </div>
 
             {user ? (

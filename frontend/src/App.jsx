@@ -1,11 +1,7 @@
 import { Suspense, lazy, useState, useEffect, useCallback, useRef } from 'react';
 import { createDemoRun } from './demoResults';
 import { firstScenario, normalizeResponse } from './runDisplay';
-import WorkspaceShell from './WorkspaceShell';
-import Homepage from './Homepage';
-import AuthModal from './AuthModal';
 import Icon from './Icon';
-import WorkspaceHub from './WorkspaceHub';
 import { API_ENDPOINTS, getCsrfToken } from './api';
 import { enrichLiveRun, isLiveRun } from './multiAgentRuntime';
 import './App.css';
@@ -14,6 +10,10 @@ import './enterprise.css';
 import './finale.css';
 
 const routeLoaders = {
+  WorkspaceShell: () => import('./WorkspaceShell'),
+  Homepage: () => import('./Homepage'),
+  AuthModal: () => import('./AuthModal'),
+  WorkspaceHub: () => import('./WorkspaceHub'),
   EvaluationConsole: () => import('./EvaluationConsole'),
   ScenarioLibrary: () => import('./ScenarioLibrary'),
   TraceExplorer: () => import('./TraceExplorer'),
@@ -30,6 +30,7 @@ const testRoutes = import.meta.env.MODE === 'test'
   ? Object.fromEntries(await Promise.all(Object.entries(routeLoaders).map(async ([name, load]) => [name, (await load()).default])))
   : {};
 const {
+  WorkspaceShell, Homepage, AuthModal, WorkspaceHub,
   EvaluationConsole, ScenarioLibrary, TraceExplorer, EvaluationHistory,
   AgentStudioWorkspace, NovaBankWorkspace, PoliciesView, ReleaseAuditView, AuthPage,
 } = Object.fromEntries(Object.entries(routeLoaders).map(([name, load]) => [name, testRoutes[name] || lazy(load)]));
@@ -747,14 +748,16 @@ export default function App({ initialView, initialUser }) {
   }
 
   if (page === 'hub') {
-    return user
-      ? <WorkspaceHub user={user} onSwitchWorkspace={switchWorkspace} onGoHome={navigateHome} onSignOut={handleSignOut} />
-      : <RouteLoading />;
+    return user ? (
+      <Suspense fallback={<RouteLoading />}>
+        <WorkspaceHub user={user} onSwitchWorkspace={switchWorkspace} onGoHome={navigateHome} onSignOut={handleSignOut} />
+      </Suspense>
+    ) : <RouteLoading />;
   }
 
   if (page === 'home') {
     return (
-      <>
+      <Suspense fallback={<RouteLoading />}>
         <Homepage
           user={user}
           onOpenConsole={handleHomepageOpenConsole}
@@ -785,12 +788,12 @@ export default function App({ initialView, initialUser }) {
           error={authError}
           onClearError={() => setAuthError('')}
         />
-      </>
+      </Suspense>
     );
   }
 
   return (
-    <>
+    <Suspense fallback={<RouteLoading />}>
       <WorkspaceShell
         workspace={workspace}
         onSwitchWorkspace={switchWorkspace}
@@ -895,6 +898,6 @@ export default function App({ initialView, initialUser }) {
         error={authError}
         onClearError={() => setAuthError('')}
       />
-    </>
+    </Suspense>
   );
 }

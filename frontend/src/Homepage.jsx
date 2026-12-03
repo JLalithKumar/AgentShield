@@ -541,6 +541,7 @@ export default function Homepage({
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
             >
+              <span className="stitch-badge-pill">EVIDENCE-BASED AI RELEASE GOVERNANCE</span>
               {/* Editorial Hero Heading */}
               <h1 className="stitch-hero-title">
                 Ship Safer AI Agents.{' '}
