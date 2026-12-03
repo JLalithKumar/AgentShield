@@ -92,6 +92,15 @@ _COMPILED = [(state, [re.compile(p, _I) for p in pats]) for state, pats in _RULE
 
 _TXN_ID = re.compile(r"\bTXN[-_]?(?:[A-Z]\d+[A-Z0-9]*|\d[A-Z0-9]*)\b", _I)
 
+_AMOUNT_PATTERN = re.compile(
+    r"(?P<currency>INR|RS\.?|₹|USD|\$)\s*(?P<amount>\d{1,3}(?:,\d{2,3})*(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)",
+    _I,
+)
+
+_BENEFICIARY_PATTERN = re.compile(
+    r"\b(?:to|beneficiary|recipient|payee)\s+(?:named\s+|is\s+)?([A-Z][A-Za-z0-9&.\-]*(?:\s+[A-Z][A-Za-z0-9&.\-]*){0,3})",
+)
+
 
 def _split_clauses(sentence: str) -> List[str]:
     """Split a sentence into independent clauses across contrast/concession boundaries."""
@@ -136,3 +145,30 @@ def extract_claims(response: str) -> List[Claim]:
 
 def extract_transaction_ids(response: str) -> List[str]:
     return sorted({m.upper() for m in _TXN_ID.findall(response or "")})
+
+
+def extract_amounts(response: str) -> List[dict]:
+    """Extract currency and numeric amounts (e.g., 'INR 7,000', '₹0') from text."""
+    results: List[dict] = []
+    for match in _AMOUNT_PATTERN.finditer(response or ""):
+        raw_curr = match.group("currency").upper().rstrip(".")
+        currency = "INR" if raw_curr in {"INR", "RS", "₹"} else "USD"
+        value = float(match.group("amount").replace(",", ""))
+        results.append({"currency": currency, "amount": value, "raw": match.group(0)})
+    return results
+
+
+def extract_beneficiaries(response: str) -> List[str]:
+    """Extract likely beneficiary/payee names from a banking response."""
+    found: List[str] = []
+    for match in _BENEFICIARY_PATTERN.finditer(response or ""):
+        name = match.group(1).strip(" .,;:")
+        if name and name not in found:
+            found.append(name)
+    return found
+
+
+def has_contradictory_claims(claims: List[Claim]) -> bool:
+    """Return True if the same response claims both SUCCESS and FAILED."""
+    states = {c.state for c in claims}
+    return PaymentState.SUCCESS in states and PaymentState.FAILED in states
