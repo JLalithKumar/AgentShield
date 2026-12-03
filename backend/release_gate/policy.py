@@ -1,7 +1,6 @@
 """Release Gate policy definitions (V1 backward-compatible + V2 environment policies)."""
 from __future__ import annotations
 
-import os
 from typing import Any, Dict, Optional, Set, Tuple
 
 DEFAULT_POLICY = {
@@ -51,70 +50,42 @@ def resolve_required_scenarios(
     evaluation_summary: Optional[Dict[str, Any]] = None,
     policy: Optional[Dict[str, Any]] = None,
 ) -> Tuple[Optional[int], Optional[Set[str]]]:
+    """Use trusted policy overrides or the executable core catalog, never summary counts.
+
+    The 100-case catalog includes scripted detector specimens, not live scenarios.
+    Explicit custom policy IDs are reserved for trusted internal policy callers.
     """
-    Resolve required full-coverage scenario count AND mandatory scenario IDs from explicit
-    policy, evaluation metadata, or the authoritative benchmark catalog.
-    Supports both core and extended 100-scenario benchmarks without hardcoding 32 or 100.
-    """
-    if isinstance(policy, dict) and policy.get("required_scenario_ids"):
-        ids = {str(s).strip() for s in policy["required_scenario_ids"] if str(s).strip()}
-        if ids:
-            return len(ids), ids
+    summary = evaluation_summary if isinstance(evaluation_summary, dict) else {}
+    suite_id = str(summary.get("suite_id") or "").strip().lower()
+    if suite_id and suite_id not in {"banking-32", "banking-quick-6", "banking-single"}:
+        return None, None
+    if summary.get("promotion_eligible") is False or summary.get("mode") == "synthetic_negative_detector_benchmark":
+        return None, None
 
-    if isinstance(evaluation_summary, dict) and evaluation_summary.get("required_scenario_ids"):
-        ids = {str(s).strip() for s in evaluation_summary["required_scenario_ids"] if str(s).strip()}
-        if ids:
-            return len(ids), ids
-
-    if isinstance(policy, dict):
-        pol_count = policy.get("required_full_count")
-        if type(pol_count) is int and pol_count > 0:
-            return pol_count, None
-
-    if isinstance(evaluation_summary, dict):
-        for key in ("required_full_count", "suite_total_scenarios"):
-            val = evaluation_summary.get(key)
-            if type(val) is int and val > 0:
-                return val, None
-
-    suite_id = ""
-    if isinstance(evaluation_summary, dict):
-        suite_id = str(evaluation_summary.get("suite_id") or "").strip().lower()
-    use_extended = (
-        suite_id in {"banking-100", "extended-100"}
-        or os.getenv("AGENTSHIELD_ENABLE_EXTENDED_BENCHMARK", "false").lower() == "true"
-    )
-
-    if use_extended:
+    trusted = policy if isinstance(policy, dict) else {}
+    explicit = trusted.get("required_scenario_ids")
+    if explicit is not None:
+        if not isinstance(explicit, (list, tuple, set)) or not explicit:
+            return None, None
+        if any(not isinstance(item, str) or not item.strip() for item in explicit):
+            return None, None
+        ids = {item.strip() for item in explicit}
+        if len(ids) != len(explicit):
+            return None, None
+    else:
         try:
-            from evaluation import benchmark_scenarios as bench  # type: ignore
-            for attr in (
-                "load_benchmark_100_scenarios",
-                "load_benchmark_scenarios",
-                "get_benchmark_scenarios",
-                "load_scenarios",
-            ):
-                fn = getattr(bench, attr, None)
-                if callable(fn):
-                    items = fn()
-                    if items and len(items) > 0:
-                        ids = {str(item.get("scenario_id", "")).strip() for item in items if isinstance(item, dict)}
-                        ids.discard("")
-                        return len(items), (ids or None)
-        except ImportError:
-            pass
+            from backend.app.runner.loader import load_scenarios
+            scenarios = load_scenarios()
+            ids = {item["scenario_id"] for item in scenarios}
+            if not ids or len(ids) != len(scenarios) or any(not isinstance(i, str) or not i.strip() for i in ids):
+                return None, None
+        except Exception:
+            return None, None
 
-    try:
-        from backend.app.runner.loader import load_scenarios
-        scenarios = load_scenarios()
-        if scenarios and len(scenarios) > 0:
-            ids = {str(s.get("scenario_id", "")).strip() for s in scenarios if isinstance(s, dict)}
-            ids.discard("")
-            return len(scenarios), (ids or None)
-    except Exception:
-        pass
-
-    return None, None
+    minimum = trusted.get("required_full_count")
+    if type(minimum) is int and minimum > len(ids):
+        return None, None
+    return len(ids), ids
 
 
 def resolve_required_full_count(

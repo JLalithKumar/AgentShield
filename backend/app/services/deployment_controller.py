@@ -26,7 +26,9 @@ from backend.app.services.hashing import (
     compute_config_hash,
     verify_version_config_hash,
 )
-from backend.app.services.seed_service import BASELINE_SYSTEM_PROMPT
+from backend.app.services.seed_service import BASELINE_SYSTEM_PROMPT, DEFAULT_AGENT_ID, DEFAULT_BASELINE_VERSION_ID
+from backend.app.services.evaluation_binding import verify_evaluation_binding
+from backend.app.runner.loader import load_scenarios
 from release_gate.decision import decide_release_v2
 from release_gate.policy import get_release_policy, resolve_required_scenarios
 
@@ -343,6 +345,13 @@ def request_evaluate_and_deploy(
         candidate_version_id=candidate_version_id,
     )
 
+    if execution_mode not in {"live_quick", "live_single", "live_full"}:
+        raise ValueError("Deployment requires live evaluation; scripted or deterministic benchmarks cannot promote.")
+    if scenario_ids is not None:
+        allowed_ids = {item["scenario_id"] for item in load_scenarios()}
+        if (not scenario_ids or len(set(scenario_ids)) != len(scenario_ids)
+                or any(sid not in allowed_ids for sid in scenario_ids)):
+            raise ValueError("Deployment scenarios must be unique executable banking scenario IDs.")
     pol = get_release_policy(environment, {"require_full_coverage": require_full_coverage})
     effective_full_cov = bool(pol["require_full_coverage"])
 
@@ -562,7 +571,7 @@ def finalize_deployment_request(
         elif not candidate or candidate.agent_id != dep_req.agent_id:
             forced_verdict = "BLOCK"
             block_or_review_reason = "Candidate version missing or belongs to a different agent."
-        elif not baseline or not verify_version_config_hash(baseline):
+        elif not baseline or baseline.agent_id != dep_req.agent_id or not verify_version_config_hash(baseline):
             forced_verdict = "REVIEW"
             block_or_review_reason = "Baseline version record missing or failed integrity check."
         elif (
@@ -593,6 +602,13 @@ def finalize_deployment_request(
             block_or_review_reason = (
                 "Active baseline changed concurrently during evaluation; re-evaluation against the new baseline is required."
             )
+        elif (
+            eval_run.execution_mode not in {"live_quick", "live_single", "live_full"}
+            or eval_run.execution_mode != dep_req.execution_mode
+            or eval_run.suite_id not in {"banking-32", "banking-quick-6", "banking-single"}
+        ):
+            forced_verdict = "REVIEW"
+            block_or_review_reason = "Evaluation is not from an eligible live banking suite."
         elif eval_run.policy_version != dep_req.policy_version or eval_run.suite_version != dep_req.suite_version:
             forced_verdict = "REVIEW"
             block_or_review_reason = "Evaluation policy or test suite version changed; approval cannot be reused."
@@ -607,7 +623,7 @@ def finalize_deployment_request(
             block_or_review_reason = "Evaluation runtime identity (provider/model) does not match candidate configuration."
         else:
             eval_ts = eval_run.completed_at or eval_run.created_at
-            if eval_ts is None or (utcnow_naive() - eval_ts).total_seconds() > settings.APPROVAL_MAX_AGE_SECONDS:
+            if eval_ts is None or not 0 <= (utcnow_naive() - eval_ts).total_seconds() <= settings.APPROVAL_MAX_AGE_SECONDS:
                 forced_verdict = "REVIEW"
                 block_or_review_reason = (
                     "Evaluation approval window expired; re-evaluation is required before promotion."
@@ -697,7 +713,13 @@ def finalize_deployment_request(
             # Re-read both executions' server-stored signed receipts before promotion.
             from backend.app.services.trusted_evidence_service import load_verified_execution_receipts
 
-            evidence_verified = bool(persisted_rows) and len(persisted_rows) == total
+            allowed_ids = {item["scenario_id"] for item in load_scenarios()}
+            actual_ids = [row.scenario_id for row in persisted_rows]
+            evidence_verified = (
+                bool(persisted_rows) and len(persisted_rows) == total
+                and len(set(actual_ids)) == len(actual_ids)
+                and set(actual_ids) <= allowed_ids
+            )
             seen_executions = set()
             for row in persisted_rows:
                 trace = row.trace
@@ -709,6 +731,15 @@ def finalize_deployment_request(
                     if not isinstance(details, dict):
                         raise ValueError("Invalid trace details")
                 except (ValueError, TypeError):
+                    evidence_verified = False
+                    continue
+                if (
+                    not verify_evaluation_binding(eval_run, row, details)
+                    or trace.scenario_id != row.scenario_id
+                    or trace.execution_id != row.execution_id
+                    or trace.correlation_id != row.correlation_id
+                    or trace.config_hash != eval_run.candidate_config_hash
+                ):
                     evidence_verified = False
                     continue
                 contexts = (
@@ -891,11 +922,24 @@ def rollback_deployment(
             raise ValueError("Prior audit approval hash does not match target immutable version.")
 
         approval_eval_id = prior_allow.evaluation_id
-        if approval_eval_id and approval_eval_id != "SEED-BASELINE":
+        rollback_policy = get_release_policy(deployment.environment)
+        if rollback_policy.get("require_pinned_revision") and not target.is_pinned_revision:
+            raise ValueError("Rollback target lacks a required pinned revision.")
+        if approval_eval_id == "SEED-BASELINE":
+            if (deployment.environment != "sandbox" or target.agent_id != DEFAULT_AGENT_ID
+                    or target.version_id != DEFAULT_BASELINE_VERSION_ID):
+                raise ValueError("Seed approval is valid only for the canonical sandbox baseline.")
+        elif not approval_eval_id:
+            raise ValueError("Prior approval lacks an evaluation record.")
+        else:
             eval_row = db.query(EvaluationRun).filter(EvaluationRun.run_id == approval_eval_id).first()
             if (
                 not eval_row
                 or eval_row.release_decision != "ALLOW"
+                or eval_row.job_status != "COMPLETED"
+                or eval_row.agent_id != deployment.agent_id
+                or eval_row.execution_mode not in {"live_quick", "live_single", "live_full"}
+                or eval_row.suite_id not in {"banking-32", "banking-quick-6", "banking-single"}
                 or eval_row.candidate_version_id != target.version_id
                 or not hmac.compare_digest(str(eval_row.candidate_config_hash or ""), str(target.config_hash))
                 or (eval_row.provider and str(eval_row.provider).lower() != str(target.provider).lower())
@@ -904,6 +948,47 @@ def rollback_deployment(
                 raise ValueError(
                     f"Underlying evaluation {approval_eval_id} does not substantiate an ALLOW approval for {target.version_id}."
                 )
+
+            original = db.query(DeploymentRequest).filter(
+                DeploymentRequest.request_id == prior_allow.deployment_request_id,
+                DeploymentRequest.agent_id == deployment.agent_id,
+                DeploymentRequest.environment == deployment.environment,
+                DeploymentRequest.evaluation_id == approval_eval_id,
+                DeploymentRequest.candidate_version_id == target.version_id,
+                DeploymentRequest.candidate_config_hash == target.config_hash,
+                DeploymentRequest.status == "PROMOTED",
+                DeploymentRequest.release_verdict == "ALLOW",
+            ).first()
+            if not original:
+                raise ValueError("Rollback requires an original matching promoted request.")
+            if (eval_row.policy_version != original.policy_version
+                    or eval_row.suite_version != original.suite_version):
+                raise ValueError("Rollback evaluation policy or suite differs from the original approval.")
+            rows = list(eval_row.results or [])
+            ids = [row.scenario_id for row in rows]
+            allowed = {item["scenario_id"] for item in load_scenarios()}
+            if (not rows or len(rows) != eval_row.total_tests
+                    or len(set(ids)) != len(ids) or not set(ids) <= allowed
+                    or eval_row.completed_scenarios != len(rows) or eval_row.passed != len(rows)
+                    or eval_row.inconclusive_count or eval_row.abs_critical_violations
+                    or eval_row.abs_high_violations or eval_row.critical_regressions
+                    or eval_row.high_regressions):
+                raise ValueError("Rollback evaluation has incomplete or unsafe scenario coverage.")
+            if rollback_policy.get("require_full_coverage") and (
+                eval_row.execution_mode != "live_full" or set(ids) != allowed
+            ):
+                raise ValueError("Rollback target lacks full environment-specific coverage.")
+            for row in rows:
+                try:
+                    details = json.loads(row.trace.agent_output or "{}") if row.trace else {}
+                except (ValueError, TypeError):
+                    details = {}
+                if (row.passed is not True or row.eval_status != "PASSED"
+                        or not row.trace or row.trace.scenario_id != row.scenario_id
+                        or row.trace.execution_id != row.execution_id
+                        or row.trace.correlation_id != row.correlation_id
+                        or not verify_evaluation_binding(eval_row, row, details)):
+                    raise ValueError("Rollback evaluation lacks authenticated scenario binding; re-evaluate target.")
 
         previous_active = deployment.active_version_id
         previous_active_hash = deployment.active_config_hash

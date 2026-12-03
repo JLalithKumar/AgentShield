@@ -28,6 +28,7 @@ from backend.app.runner.test_runner import run_evaluation as run_deterministic_b
 from backend.app.services.hashing import compute_version_hash_from_model
 from backend.app.services.runtime_service import execute_agent_version
 from backend.app.services.trusted_evidence_service import load_verified_execution_receipts
+from backend.app.services.evaluation_binding import sign_evaluation_binding
 from release_gate.decision import decide_release_v2
 
 logger = logging.getLogger(__name__)
@@ -767,6 +768,10 @@ def _execute_live_job_worker(
                             "baseline_receipt_verification": row.get("baseline_receipt_verification"),
                             "baseline_execution_id": row.get("baseline_execution_id"),
                             "baseline_correlation_id": row.get("baseline_correlation_id"),
+                            "evaluation_binding": sign_evaluation_binding(
+                                run_row, db_res, row.get("baseline_execution_id"),
+                                row.get("baseline_correlation_id"),
+                            ),
                             "violations": row.get("violations") or [],
                             "claims": row.get("claims") or [],
                         }),

@@ -285,6 +285,12 @@ def decide_release_v2(evaluation_summary: dict, policy: Optional[dict] = None) -
             pol,
             coverage_satisfied=False,
         )
+    if evaluation_summary.get("promotion_eligible") is False or (
+        evaluation_summary.get("mode") == "synthetic_negative_detector_benchmark"
+        or str(evaluation_summary.get("suite_id") or "").lower() in {"banking-100", "extended-100", "finale04-extended-68"}
+    ):
+        return _v2_result("REVIEW", "Synthetic detector benchmarks cannot authorize promotion.", 0, pol, coverage_satisfied=False)
+
     if pol["require_full_coverage"]:
         required_count, required_ids = resolve_required_scenarios(evaluation_summary, pol)
         if not required_ids or not isinstance(evaluation_summary.get("evaluated_scenario_ids"), list):
@@ -336,6 +342,9 @@ def decide_release_v2(evaluation_summary: dict, policy: Optional[dict] = None) -
                         pol,
                         coverage_satisfied=False,
                     )
+
+    if pol["require_full_coverage"] and eval_ids != required_ids:
+        return _v2_result("REVIEW", "Unexpected scenario identities outside the required suite.", 0, pol, coverage_satisfied=False)
 
     if passed != total:
         return _v2_result(
