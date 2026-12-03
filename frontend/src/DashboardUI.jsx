@@ -49,6 +49,16 @@ export function EmptyState({ icon = 'file', title, children, action }) {
   );
 }
 
+export function StatusToast({ children, onDismiss }) {
+  return (
+    <div className="status-toast">
+      <span className="status-toast-icon"><Icon name="check" size={18} /></span>
+      <span role="status">{children}</span>
+      <button type="button" className="secondary" aria-label="Dismiss notification" onClick={onDismiss}><Icon name="close" size={16} /></button>
+    </div>
+  );
+}
+
 export function ScenarioTable({ rows, selectedId, onSelect, results = false }) {
   return (
     <div

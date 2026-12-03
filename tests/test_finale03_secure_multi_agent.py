@@ -211,6 +211,7 @@ def test_evaluation_api_replay_and_nonpromotion(client, db, candidate, monkeypat
     assert results[0]["multi_agent_trace"]["promotion_eligible"] is False
     assert results[0]["passed"] is True, results[0]
     verdict = client.get(f"/api/evaluations/{rid}/verdict").json()
+    assert verdict["completed_scenarios"] == verdict["total_tests"] == 1
     assert verdict["verdict"] == "REVIEW"
     assert "not eligible" in verdict["reason"]
     from fastapi.testclient import TestClient

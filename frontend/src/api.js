@@ -25,6 +25,7 @@ export const API_ENDPOINTS = {
   authLogout: `${API_BASE}/api/auth/logout`,
   evaluations: `${API_BASE}/api/evaluations`,
   evaluationDetails: (runId) => `${API_BASE}/api/evaluations/${encodeURIComponent(runId)}`,
+  evaluationResults: (runId) => `${API_BASE}/api/evaluations/${encodeURIComponent(runId)}/results`,
   evaluationTraces: (runId) => `${API_BASE}/api/evaluations/${encodeURIComponent(runId)}/traces`,
   evaluationVerdict: (runId) => `${API_BASE}/api/evaluations/${encodeURIComponent(runId)}/verdict`,
   evaluationCancel: (runId) => `${API_BASE}/api/evaluations/${encodeURIComponent(runId)}/cancel`,
@@ -87,7 +88,11 @@ export async function apiRequest(url, options = {}) {
   const isJson = (resp.headers?.get?.('content-type') || '').includes('application/json');
   const payload = isJson ? await resp.json().catch(() => null) : null;
   if (!resp.ok) {
-    const msg = payload?.detail || payload?.message || `Request failed with HTTP ${resp.status}.`;
+    const detail = payload?.detail;
+    const validation = Array.isArray(detail)
+      ? detail.map(issue => [Array.isArray(issue?.loc) ? issue.loc.slice(1).join(' → ') : '', issue?.msg].filter(Boolean).join(' · ')).filter(Boolean).join(' · ')
+      : '';
+    const msg = validation || (typeof detail === 'string' && detail) || payload?.message || `Request failed with HTTP ${resp.status}.`;
     const err = new Error(msg);
     err.status = resp.status;
     err.payload = payload;

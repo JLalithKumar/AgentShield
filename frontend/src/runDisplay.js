@@ -77,7 +77,7 @@ export function normalizeResponse(data) {
     regression_scenarios: regressionScenarios,
     violation_counts: violationCounts,
     total_violations: totalViolations,
-    release_decision: String(data.release_decision || 'UNKNOWN').toUpperCase(),
+    release_decision: String(data.release_decision || data.verdict || 'UNKNOWN').toUpperCase(),
   };
 }
 
