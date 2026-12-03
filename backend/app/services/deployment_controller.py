@@ -39,8 +39,8 @@ def is_release_approver(user: Optional[User]) -> bool:
     """Verify whether user is an explicitly configured server-side release approver."""
     if not user or not getattr(user, "is_active", False):
         return False
-    email = str(getattr(user, "email", "") or "").strip().lower()
-    return bool(email and email in settings.RELEASE_APPROVER_EMAILS)
+    from backend.app.services.approver_identity import is_bound_release_approver
+    return is_bound_release_approver(user)
 
 
 def _record_auth_denial(

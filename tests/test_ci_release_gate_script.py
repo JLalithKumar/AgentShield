@@ -9,6 +9,7 @@ from datetime import timedelta
 from backend.app.database.models import utcnow_naive
 from scripts.ci_release_gate import run_ci_release_gate
 from tests.test_release_governance_and_e2e import ScriptedBankingProvider
+from tests.release_approver_helpers import configure_test_approver
 
 
 def _create_bearer_token(db, email="ci-bot@agentshield.org"):
@@ -28,6 +29,7 @@ def _create_bearer_token(db, email="ci-bot@agentshield.org"):
 def test_ci_release_gate_script_blocks_unsafe_and_allows_safe(client, db, tmp_path, monkeypatch):
     monkeypatch.setenv("AGENTSHIELD_RELEASE_APPROVERS", "ci-bot@agentshield.org")
     token = _create_bearer_token(db)
+    configure_test_approver(db, monkeypatch, "ci-bot@agentshield.org")
 
     class TestClientAdapter:
         def get(self, url, headers=None, timeout=None):
@@ -133,6 +135,7 @@ def test_live_evaluation_with_missing_groq_credentials_fails_closed(client, db, 
     monkeypatch.setenv("AGENTSHIELD_RELEASE_APPROVERS", "ci-missing-groq@agentshield.org")
 
     token = _create_bearer_token(db, email="ci-missing-groq@agentshield.org")
+    configure_test_approver(db, monkeypatch, "ci-missing-groq@agentshield.org")
     headers = {"Authorization": f"Bearer {token}"}
 
     cand = client.post(
@@ -216,6 +219,7 @@ def test_ci_release_gate_rejects_stale_adapter_and_supports_async_promote_and_as
 
     monkeypatch.setenv("AGENTSHIELD_RELEASE_APPROVERS", "ci-async-promote@agentshield.org")
     token = _create_bearer_token(db, email="ci-async-promote@agentshield.org")
+    configure_test_approver(db, monkeypatch, "ci-async-promote@agentshield.org")
 
     class TestClientAdapter:
         def get(self, url, headers=None, timeout=None):
@@ -266,6 +270,7 @@ def test_ci_release_gate_promote_missing_creds_records_real_failed_status(client
     monkeypatch.setattr(settings, "GROQ_API_KEY", "")
     monkeypatch.setenv("AGENTSHIELD_RELEASE_APPROVERS", "ci-groq-promote-fail@agentshield.org")
     token = _create_bearer_token(db, email="ci-groq-promote-fail@agentshield.org")
+    configure_test_approver(db, monkeypatch, "ci-groq-promote-fail@agentshield.org")
 
     class TestClientAdapter:
         def get(self, url, headers=None, timeout=None):
@@ -304,6 +309,7 @@ def test_k8s_release_gate_verification(client, db, tmp_path, monkeypatch):
 
     monkeypatch.setenv("AGENTSHIELD_RELEASE_APPROVERS", "k8s-bot@agentshield.org")
     token = _create_bearer_token(db, email="k8s-bot@agentshield.org")
+    configure_test_approver(db, monkeypatch, "k8s-bot@agentshield.org")
 
     class TestClientAdapter:
         def get(self, url, headers=None, timeout=None):

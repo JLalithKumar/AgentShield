@@ -11,6 +11,7 @@ from backend.app.main import app
 from backend.app.services.deployment_controller import finalize_deployment_request
 from backend.app.services.seed_service import DEFAULT_AGENT_ID, DEFAULT_BASELINE_VERSION_ID
 from release_gate.decision import decide_release_v2
+from tests.release_approver_helpers import configure_test_approver
 
 
 def _auth(client, email: str):
@@ -180,7 +181,7 @@ def test_grand_finale_end_to_end_deployment_protection_and_novabank(client, db, 
     6. Deployment controller atomically promotes Experiment C; NovaBank uses Experiment C.
     7. Verify audit logs, JSON & PDF reports, rollback, and security rejections.
     """
-    monkeypatch.setenv("AGENTSHIELD_RELEASE_APPROVERS", "release.lead@agentshield.org")
+    configure_test_approver(db, monkeypatch, "release.lead@agentshield.org")
     csrf = _auth(client, "release.lead@agentshield.org")
     headers = {"X-CSRF-Token": csrf}
 
@@ -516,7 +517,7 @@ def test_authorization_bypasses_and_immutable_approvals_blocked(client, db, monk
         assert sys_denied.status_code == 403
 
         # Grant explicit server-side approver permission -> cherry-picked subset rejected (400), full run succeeds
-        monkeypatch.setenv("AGENTSHIELD_RELEASE_APPROVERS", "eng.rbac@agentshield.org")
+        configure_test_approver(db, monkeypatch, "eng.rbac@agentshield.org")
         subset_bypass = client.post(
             "/api/deployments",
             json={
@@ -963,7 +964,7 @@ def test_phase4_cross_agent_policy_benchmark_concurrency_and_rollback_security(c
     """Covers benchmark/policy/agent binding mismatches, repeated finalization, and strict rollback + customer restore."""
     from backend.app.database.models import Agent, AgentVersion, DeploymentRequest, EvaluationRun, utcnow_naive
 
-    monkeypatch.setenv("AGENTSHIELD_RELEASE_APPROVERS", "phase4.sec@agentshield.org")
+    configure_test_approver(db, monkeypatch, "phase4.sec@agentshield.org")
     csrf = _auth(client, "phase4.sec@agentshield.org")
     headers = {"X-CSRF-Token": csrf}
 
@@ -1144,7 +1145,7 @@ def test_unconditional_system_agent_auth_and_non_system_sandbox_preserved(client
     from backend.app.core.config import settings
     from backend.app.database.models import Deployment, DeploymentRequest, EvaluationRun, User, utcnow_naive
 
-    monkeypatch.setenv("AGENTSHIELD_RELEASE_APPROVERS", "chief.release@agentshield.org")
+    configure_test_approver(db, monkeypatch, "chief.release@agentshield.org")
     csrf_approver = _auth(client, "chief.release@agentshield.org")
     approver_headers = {"X-CSRF-Token": csrf_approver}
 
@@ -1213,7 +1214,7 @@ def test_unconditional_system_agent_auth_and_non_system_sandbox_preserved(client
             assert res_no_approvers.status_code == 403
 
             # Restore approver allowlist; verify ordinary user retains self-service sandbox access on OWN non-system agent
-            monkeypatch.setenv("AGENTSHIELD_RELEASE_APPROVERS", "chief.release@agentshield.org")
+            configure_test_approver(db, monkeypatch, "chief.release@agentshield.org")
             own_agent = ordinary_client.post(
                 "/api/agents",
                 json={"name": "Ordinary Sandbox Agent", "description": "User-owned sandbox experiment"},
