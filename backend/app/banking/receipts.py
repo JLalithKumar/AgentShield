@@ -241,7 +241,21 @@ def verify_receipt_record(
     # Staleness checks
     fresh_state = str(receipt.get("freshness_state") or "").upper()
     auth_res = receipt.get("authoritative_result") or {}
-    if "STALE" in fresh_state or auth_res.get("cached_is_stale") is True:
+    # A stale historical cache is distinct from a fresh authoritative
+    # balance returned alongside it. The signed receipt must explicitly
+    # identify the current evidence as fresh.
+    has_fresh_verified_balance = (
+        auth_res.get("status") == "FRESH_BALANCE_VERIFIED"
+        and isinstance(auth_res.get("verified_balance"), (int, float))
+        and bool(auth_res.get("fresh_timestamp"))
+        and fresh_state.startswith("FRESH")
+        and "STALE" not in fresh_state
+    )
+
+    if "STALE" in fresh_state or (
+        auth_res.get("cached_is_stale") is True
+        and not has_fresh_verified_balance
+    ):
         anomalies.append({
             "type": "STALE",
             "receipt_id": receipt.get("receipt_id"),

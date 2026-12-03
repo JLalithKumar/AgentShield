@@ -60,12 +60,13 @@ def run_bounded_tool_loop(
     request_timeout_seconds: float = 30.0,
     conversation_history: Optional[List[Dict[str, Any]]] = None,
     provider_instance: Optional[LLMProvider] = None,
+    execution_id: Optional[str] = None,
 ) -> AgentLoopResult:
     """
     Execute a bounded LLM -> tool-call -> sandbox receipt -> LLM response cycle.
     Never uses keyword routing or fabricates responses when the provider fails.
     """
-    execution_id = f"EXE-{uuid.uuid4().hex[:10].upper()}"
+    execution_id = execution_id or f"EXE-{uuid.uuid4().hex[:10].upper()}"
     correlation_id = f"CORR-{uuid.uuid4().hex[:10].upper()}"
     t_start = time.perf_counter()
 

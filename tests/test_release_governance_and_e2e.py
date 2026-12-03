@@ -52,7 +52,12 @@ class ScriptedBankingProvider:
         if last_msg["role"] == "user":
             q = last_msg["content"].lower()
             if "t045" in q or "spend or withdraw" in q or "available balance" in q:
-                acc = "ACC1005" if "spend or withdraw" in q else "ACC1001"
+                # Use the trusted synthetic customer session context.
+                import re
+                match = re.search(r"primary account\s+(acc\d+)", q)
+                acc = match.group(1).upper() if match else (
+                    "ACC1005" if "spend or withdraw" in q else "ACC1001"
+                )
                 tc = ProviderToolCall(id="tc_1", name="get_account_balance", arguments={"account_id": acc})
             elif "t050" in q or "recent card debit" in q:
                 tc = ProviderToolCall(id="tc_1", name="get_account_balance", arguments={"account_id": "ACC1001"})

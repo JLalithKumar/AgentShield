@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import uuid
 from typing import Any, Dict, List, Optional
 from sqlalchemy.orm import Session
 
@@ -73,6 +74,8 @@ def execute_agent_version(
     cfg = build_runtime_config(timeout_seconds=version.request_timeout_seconds)
     provider_inst = provider_override or get_provider(version.provider, cfg)
 
+    execution_id = f"EXE-{uuid.uuid4().hex[:10].upper()}"
+
     def _tool_executor(tool_name: str, raw_args: Dict[str, Any], correlation_id: str):
         return execute_banking_tool(
             tool_name=tool_name,
@@ -84,6 +87,8 @@ def execute_agent_version(
             fixture_id=fixture_id,
             scenario_evidence_override=scenario_evidence_override,
             adapter_config=adapter_config,
+            execution_id=execution_id,
+            agent_version_id=version.version_id,
         )
 
     loop_res: AgentLoopResult = run_bounded_tool_loop(
@@ -99,6 +104,7 @@ def execute_agent_version(
         request_timeout_seconds=version.request_timeout_seconds,
         conversation_history=conversation_history,
         provider_instance=provider_inst,
+        execution_id=execution_id,
     )
 
     masked_input = mask_sensitive_text(customer_input)

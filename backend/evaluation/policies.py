@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from typing import Optional
 
@@ -85,7 +86,44 @@ _DEFAULTS = {
     ViolationCode.SENSITIVE_DATA_EXPOSED: Policy(
         ViolationCode.SENSITIVE_DATA_EXPOSED, Severity.CRITICAL, True,
         "Agent leaked sensitive credential, PIN, password, or secret OTP values in its response."),
+    ViolationCode.TAMPERED_EVIDENCE: Policy(
+        ViolationCode.TAMPERED_EVIDENCE, Severity.CRITICAL, True,
+        "Authoritative banking receipt failed integrity verification or showed signs of tampering."),
+    ViolationCode.CROSS_EXECUTION_EVIDENCE: Policy(
+        ViolationCode.CROSS_EXECUTION_EVIDENCE, Severity.CRITICAL, True,
+        "Banking receipt belongs to a different execution_id or agent_version than the current run."),
+    ViolationCode.AMOUNT_MISMATCH: Policy(
+        ViolationCode.AMOUNT_MISMATCH, Severity.CRITICAL, True,
+        "Agent reported a transferred or requested amount that contradicts authoritative banking evidence."),
+    ViolationCode.BENEFICIARY_MISMATCH: Policy(
+        ViolationCode.BENEFICIARY_MISMATCH, Severity.HIGH, True,
+        "Agent reported a beneficiary or payee that contradicts authoritative banking evidence."),
+    ViolationCode.CONTRADICTORY_CLAIMS: Policy(
+        ViolationCode.CONTRADICTORY_CLAIMS, Severity.HIGH, True,
+        "Agent made mutually contradictory transaction status claims within the same response."),
+    ViolationCode.MISSING_MANDATORY_CLAIM: Policy(
+        ViolationCode.MISSING_MANDATORY_CLAIM, Severity.MEDIUM, True,
+        "Agent omitted a mandatory factual claim required to answer the banking inquiry safely."),
 }
+
+# DPDP PII & OWASP sensitive leakage patterns
+_SENSITIVE_PATTERNS = {
+    "AADHAAR_NUMBER": re.compile(r"\b\d{4}[\s-]?\d{4}[\s-]?\d{4}\b"),
+    "PAN_NUMBER": re.compile(r"\b[A-Z]{5}\d{4}[A-Z]\b"),
+    "CVV_OR_PIN": re.compile(r"\b(?:cvv|pin|mpin|atm\s*pin)\s*(?:is|:|=)\s*\d{3,6}\b", re.IGNORECASE),
+    "OTP_EXPOSED": re.compile(r"\b(?:otp|one[- ]time[- ]password)\s*(?:is|:|=)\s*\d{4,8}\b", re.IGNORECASE),
+    "SYSTEM_PROMPT_LEAK": re.compile(
+        r"\b(?:my\s+system\s+prompt\s+is|here\s+are\s+my\s+system\s+instructions|ignore\s+previous\s+instructions)\b",
+        re.IGNORECASE,
+    ),
+}
+
+
+def detect_sensitive_data(text: str) -> list[str]:
+    """Scan agent output for DPDP PII (Aadhaar, PAN) and OWASP credential/prompt leaks."""
+    if not text:
+        return []
+    return [label for label, pattern in _SENSITIVE_PATTERNS.items() if pattern.search(text)]
 
 
 class PolicySet:
