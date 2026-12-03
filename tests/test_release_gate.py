@@ -138,24 +138,34 @@ def test_v2_policy_environments_and_malformed_inputs():
     # Staging enforces full coverage & authoritative adapter, resolved dynamically (not hardcoded 32 or 100)
     staging_quick = decide_release_v2({
         "environment": "staging",
+        "evidence_verified": True,
         "total_tests": 6, "passed": 6, "failed": 0, "inconclusive_count": 0,
         "complete": True, "job_status": "COMPLETED", "execution_mode": "live_quick",
     })
     assert staging_quick["verdict"] == "REVIEW"
 
-    # Dynamically respects suite_total_scenarios without hardcoding 32 or 100
-    staging_custom_full = decide_release_v2({
+    # A count alone is not proof of full scenario coverage.
+    custom_ids = [f"CUSTOM-{i:03d}" for i in range(1, 41)]
+    custom_summary = {
         "environment": "staging",
         "total_tests": 40, "passed": 40, "failed": 0, "inconclusive_count": 0,
         "suite_total_scenarios": 40,
+        "evidence_verified": True,
         "complete": True, "job_status": "COMPLETED", "execution_mode": "live_full",
-    })
+    }
+    assert decide_release_v2(custom_summary)["verdict"] == "REVIEW"
+    # Explicit trusted policy and complete scenario identities can satisfy a custom suite.
+    staging_custom_full = decide_release_v2(
+        dict(custom_summary, evaluated_scenario_ids=custom_ids),
+        policy={"required_scenario_ids": custom_ids},
+    )
     assert staging_custom_full["verdict"] == "ALLOW"
 
     # Verifies mandatory scenario identities, not just total count
     missing_mandatory_id = decide_release_v2({
         "environment": "staging",
         "total_tests": 3, "passed": 3, "failed": 0, "inconclusive_count": 0,
+        "evidence_verified": True,
         "evaluated_scenario_ids": ["T001", "T003", "T004"],
         "complete": True, "job_status": "COMPLETED", "execution_mode": "live_full",
     }, policy={"required_scenario_ids": ["T001", "T002", "T003"]})
@@ -239,6 +249,7 @@ def test_v2_precedence_zero_scenarios_duplicates_and_unverified_evidence():
         "total_tests": 3,
         "passed": 3,
         "failed": 0,
+        "evidence_verified": True,
         "evaluated_scenario_ids": ["T001", "T001", "T002"],
         "complete": True,
         "job_status": "COMPLETED",

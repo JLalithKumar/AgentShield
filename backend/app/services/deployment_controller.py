@@ -689,6 +689,47 @@ def finalize_deployment_request(
             if persisted_rows:
                 eval_summary_payload["evaluated_scenario_ids"] = [r.scenario_id for r in persisted_rows]
 
+            # Never accept summary counts or a serialized verification flag as proof.
+            # Re-read both executions' server-stored signed receipts before promotion.
+            from backend.app.services.trusted_evidence_service import load_verified_execution_receipts
+
+            evidence_verified = bool(persisted_rows) and len(persisted_rows) == total
+            seen_executions = set()
+            for row in persisted_rows:
+                trace = row.trace
+                if trace is None:
+                    evidence_verified = False
+                    continue
+                try:
+                    details = json.loads(trace.agent_output or "{}")
+                    if not isinstance(details, dict):
+                        raise ValueError("Invalid trace details")
+                except (ValueError, TypeError):
+                    evidence_verified = False
+                    continue
+                contexts = (
+                    (trace.execution_id, trace.correlation_id, dep_req.candidate_version_id),
+                    (details.get("baseline_execution_id"), details.get("baseline_correlation_id"), dep_req.baseline_version_id),
+                )
+                for execution_id, correlation_id, version_id in contexts:
+                    if not execution_id or execution_id in seen_executions:
+                        evidence_verified = False
+                        continue
+                    seen_executions.add(execution_id)
+                    check = load_verified_execution_receipts(
+                        db, execution_id=execution_id,
+                        expected_version_id=version_id,
+                        expected_correlation_id=correlation_id,
+                    )
+                    if check.get("verified") is not True or check.get("status") != "VERIFIED":
+                        evidence_verified = False
+                        if check.get("status") in {"TAMPERED", "MISMATCHED"}:
+                            tampered_ev_count += 1
+                        elif check.get("status") == "STALE":
+                            stale_ev_count += 1
+            eval_summary_payload["evidence_verified"] = evidence_verified
+            eval_summary_payload["tampered_evidence_count"] = tampered_ev_count
+            eval_summary_payload["stale_evidence_count"] = stale_ev_count
             gate = decide_release_v2(eval_summary_payload, policy=pol)
             verdict = gate["verdict"]
             reason = gate["reason"]

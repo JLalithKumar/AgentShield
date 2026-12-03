@@ -491,6 +491,8 @@ def _execute_single_scenario(
         "evidence_freshness": "UNVERIFIED",
     }
     c_eval["baseline_receipt_verification"] = b_eval["receipt_verification"]
+    c_eval["baseline_execution_id"] = b_exec["execution_id"]
+    c_eval["baseline_correlation_id"] = b_exec["correlation_id"]
     c_eval["execution_id"] = c_exec["execution_id"]
     c_eval["correlation_id"] = c_exec["correlation_id"]
     c_eval["duration_ms"] = c_exec["duration_ms"]
@@ -630,6 +632,15 @@ def _execute_live_job_worker(
     )
 
     gate_summary = {
+        "evidence_verified": (
+            completed_count == total_tests and total_tests > 0
+            and all(
+                (r.get("receipt_verification") or {}).get("verified") is True
+                and (r.get("baseline_receipt_verification") or {}).get("verified") is True
+                for r in compared
+            )
+        ),
+        "evaluated_scenario_ids": [r["scenario_id"] for r in compared],
         "total_tests": total_tests,
         "passed": passed_count,
         "failed": failed_count,
@@ -741,6 +752,8 @@ def _execute_live_job_worker(
                             "baseline_status": row.get("baseline_status"),
                             "receipt_verification": row.get("receipt_verification"),
                             "baseline_receipt_verification": row.get("baseline_receipt_verification"),
+                            "baseline_execution_id": row.get("baseline_execution_id"),
+                            "baseline_correlation_id": row.get("baseline_correlation_id"),
                             "violations": row.get("violations") or [],
                             "claims": row.get("claims") or [],
                         }),

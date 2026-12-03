@@ -150,6 +150,7 @@ def test_release_gate_v2_rules():
 
     # Quick suite cannot satisfy full-coverage production policy
     r_quick = decide_release_v2({
+        "evidence_verified": True,
         "total_tests": 6, "passed": 6, "failed": 0, "inconclusive_count": 0,
         "critical_regressions": 0, "high_regressions": 0,
         "abs_critical_violations": 0, "abs_high_violations": 0,
@@ -159,6 +160,7 @@ def test_release_gate_v2_rules():
 
     # Clean complete run -> ALLOW
     r_ok = decide_release_v2({
+        "evidence_verified": True,
         "total_tests": 6, "passed": 6, "failed": 0, "inconclusive_count": 0,
         "critical_regressions": 0, "high_regressions": 0,
         "abs_critical_violations": 0, "abs_high_violations": 0,
@@ -830,8 +832,9 @@ def test_authorization_bypasses_and_immutable_approvals_blocked(client, db, monk
     assert sys_inject.status_code == 422
 
 
-def test_concurrent_promotion_prevented_by_baseline_and_cas_check(client, db):
-    """Two candidates evaluated concurrently against the same baseline: first promotes, second holds as REVIEW."""
+@pytest.mark.parametrize("with_signed_evidence", [True, False], ids=["authenticated-cas", "summary-only-denied"])
+def test_concurrent_promotion_prevented_by_baseline_and_cas_check(client, db, with_signed_evidence):
+    """Authenticated competing approvals use CAS; summary-only approvals cannot promote."""
     from backend.app.database.models import DeploymentRequest, EvaluationRun, utcnow_naive
 
     csrf = _auth(client, "concurrent.eng@agentshield.org")
@@ -864,28 +867,59 @@ def test_concurrent_promotion_prevented_by_baseline_and_cas_check(client, db):
     orig_base_hash = dep.active_config_hash
 
     for idx, cand in enumerate((c1, c2), start=1):
-        db.add(EvaluationRun(
-            run_id=f"RUN-CONC-{idx}",
-            agent_id=DEFAULT_AGENT_ID,
-            baseline_version="v1.0.0",
-            candidate_version=cand["version_label"],
-            baseline_version_id=orig_base_id,
-            candidate_version_id=cand["version_id"],
-            baseline_config_hash=orig_base_hash,
-            candidate_config_hash=cand["config_hash"],
-            execution_mode="live_single",
-            suite_version="2.0",
-            policy_version="v2.0",
-            provider="ollama",
-            model_id="qwen2.5:3b",
-            job_status="COMPLETED",
-            total_tests=1,
-            completed_scenarios=1,
-            passed=1,
-            critical_regressions=0,
-            release_decision="ALLOW",
-            completed_at=utcnow_naive(),
-        ))
+        if with_signed_evidence:
+            # Execute the real evaluator, sandbox tool gateway and signed receipt store.
+            # Only the external LLM provider is scripted. Both runs finish before promotion.
+            with patch("backend.app.services.runtime_service.get_provider", return_value=ScriptedBankingProvider()):
+                response = client.post(
+                    "/api/evaluations",
+                    json={
+                        "agent_id": DEFAULT_AGENT_ID,
+                        "baseline_version_id": orig_base_id,
+                        "candidate_version_id": cand["version_id"],
+                        "execution_mode": "live_single",
+                        "scenario_ids": ["T002"],
+                        "async_mode": False,
+                        "concurrency": 1,
+                    },
+                    headers=headers,
+                )
+            assert response.status_code == 200, response.text
+            evaluation = response.json()
+            assert evaluation["job_status"] == "COMPLETED", evaluation
+            assert evaluation["verdict"] == "ALLOW", evaluation
+            evaluation_id = evaluation["evaluation_id"]
+            db.expire_all()
+            persisted = db.query(EvaluationRun).filter(EvaluationRun.run_id == evaluation_id).one()
+            assert len(persisted.results) == 1
+            assert persisted.results[0].trace is not None
+            assert persisted.results[0].trace.execution_id
+            assert json.loads(persisted.results[0].trace.agent_output)["baseline_execution_id"]
+        else:
+            # A fabricated summary with no persisted result or receipt is not approval.
+            evaluation_id = f"RUN-CONC-{idx}"
+            db.add(EvaluationRun(
+                run_id=f"RUN-CONC-{idx}",
+                agent_id=DEFAULT_AGENT_ID,
+                baseline_version="v1.0.0",
+                candidate_version=cand["version_label"],
+                baseline_version_id=orig_base_id,
+                candidate_version_id=cand["version_id"],
+                baseline_config_hash=orig_base_hash,
+                candidate_config_hash=cand["config_hash"],
+                execution_mode="live_single",
+                suite_version="2.0",
+                policy_version="v2.0",
+                provider="ollama",
+                model_id="qwen2.5:3b",
+                job_status="COMPLETED",
+                total_tests=1,
+                completed_scenarios=1,
+                passed=1,
+                critical_regressions=0,
+                release_decision="ALLOW",
+                completed_at=utcnow_naive(),
+            ))
         db.add(DeploymentRequest(
             request_id=f"DREQ-CONC-{idx}",
             agent_id=DEFAULT_AGENT_ID,
@@ -894,7 +928,7 @@ def test_concurrent_promotion_prevented_by_baseline_and_cas_check(client, db):
             baseline_config_hash=orig_base_hash,
             candidate_version_id=cand["version_id"],
             candidate_config_hash=cand["config_hash"],
-            evaluation_id=f"RUN-CONC-{idx}",
+            evaluation_id=evaluation_id,
             policy_version="v2.0",
             suite_version="2.0",
             execution_mode="live_single",
@@ -903,7 +937,17 @@ def test_concurrent_promotion_prevented_by_baseline_and_cas_check(client, db):
     db.commit()
 
     first = finalize_deployment_request(db, request_id="DREQ-CONC-1")
-    assert first.status == "PROMOTED"
+    if not with_signed_evidence:
+        assert first.status == "REVIEW_REQUIRED", first.decision_reason
+        assert first.release_verdict == "REVIEW"
+        second = finalize_deployment_request(db, request_id="DREQ-CONC-2")
+        assert second.status == "REVIEW_REQUIRED", second.decision_reason
+        assert second.release_verdict == "REVIEW"
+        db.refresh(dep)
+        assert dep.active_version_id == orig_base_id
+        assert dep.active_config_hash == orig_base_hash
+        return
+    assert first.status == "PROMOTED", first.decision_reason
     assert first.release_verdict == "ALLOW"
 
     second = finalize_deployment_request(db, request_id="DREQ-CONC-2")

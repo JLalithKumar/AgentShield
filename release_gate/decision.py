@@ -187,7 +187,7 @@ def decide_release_v2(evaluation_summary: dict, policy: Optional[dict] = None) -
     execution_mode = str(evaluation_summary.get("execution_mode") or "deterministic").lower()
     evaluator_error = evaluation_summary.get("error_message")
     missing_credentials = bool(evaluation_summary.get("missing_credentials", False))
-    evidence_verified = evaluation_summary.get("evidence_verified", True)
+    evidence_verified = evaluation_summary.get("evidence_verified") is True
     adapter_mode = str(evaluation_summary.get("adapter_mode") or "authoritative").lower()
 
     # 1. Confirm confirmed violations FIRST (fail closed with BLOCK even if other checks didn't finish)
@@ -287,6 +287,17 @@ def decide_release_v2(evaluation_summary: dict, policy: Optional[dict] = None) -
         )
     if pol["require_full_coverage"]:
         required_count, required_ids = resolve_required_scenarios(evaluation_summary, pol)
+        if not required_ids or not isinstance(evaluation_summary.get("evaluated_scenario_ids"), list):
+            return _v2_result(
+                "REVIEW", "Explicit mandatory and evaluated scenario identities are required for full coverage.",
+                0, pol, coverage_satisfied=False,
+            )
+        supplied_ids = evaluation_summary["evaluated_scenario_ids"]
+        if (len(supplied_ids) != total or any(not isinstance(i, str) or not i.strip() for i in supplied_ids)):
+            return _v2_result(
+                "REVIEW", "Scenario identity count or format does not match the evaluation summary.",
+                0, pol, coverage_satisfied=False,
+            )
         if required_count is None:
             return _v2_result(
                 "REVIEW",
