@@ -258,7 +258,20 @@ def start_live_evaluation(
     }
 
     if async_mode:
-        _ACTIVE_EXECUTOR.submit(_execute_live_job_worker, **worker_kwargs)
+        future = _ACTIVE_EXECUTOR.submit(_execute_live_job_worker, **worker_kwargs)
+
+        def _log_background_failure(completed_future):
+            if completed_future.cancelled():
+                return
+            exc = completed_future.exception()
+            if exc is not None:
+                logger.error(
+                    "Background evaluation %s failed outside normal job handling",
+                    run_id,
+                    exc_info=(type(exc), exc, exc.__traceback__),
+                )
+
+        future.add_done_callback(_log_background_failure)
         return {
             "evaluation_id": run_id,
             "run_id": run_id,

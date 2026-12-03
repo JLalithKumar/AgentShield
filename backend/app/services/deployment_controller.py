@@ -426,12 +426,16 @@ def request_evaluate_and_deploy(
             req_row.evaluation_id = created_run_id
             session.commit()
 
+    # Snapshot actor identity before dispatch; never capture a request ORM User.
+    completion_actor_id = user.id
+    completion_actor_label = user.email
+
     def _on_eval_done(finished_run_id: str, session: Session) -> None:
         finalize_deployment_request(
             session,
             request_id=req_id,
-            actor_user_id=user.id,
-            actor_label=user.email,
+            actor_user_id=completion_actor_id,
+            actor_label=completion_actor_label,
             require_full_coverage=effective_full_cov,
         )
 
