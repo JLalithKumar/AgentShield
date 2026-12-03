@@ -136,3 +136,85 @@ def test_customer_serving_and_promotion_denied(db,candidate,evidence):
     assert not p.requests
     with pytest.raises(ValueError,match="not eligible for deployment"):
         _ensure_deployable_runtime(candidate)
+
+
+def test_persisted_trace_replay_and_tamper(db, candidate, evidence):
+    from backend.app.database.models import MultiAgentExecutionTrace
+    from backend.app.services.multi_agent_trace_service import load_trace
+    result = run(db, candidate, evidence, ScriptedProvider([call()]))
+    db.commit()
+    db.expire_all()
+    exe = db.query(AgentExecution).filter_by(execution_id=result["execution_id"]).one()
+    replay = load_trace(db, exe)
+    assert replay == result["multi_agent_trace"]
+    stored = db.get(MultiAgentExecutionTrace, exe.execution_id)
+    assert "customer_request" not in stored.payload_json
+    assert "tool_arguments" not in stored.payload_json
+    stored.payload_json = stored.payload_json.replace("receipt_verified", "receipt_issued")
+    db.commit()
+    assert load_trace(db, exe) is None
+
+
+def test_failed_trace_persists_without_receipts(db, candidate, evidence):
+    from backend.app.services.multi_agent_trace_service import load_trace
+    result = run(db, candidate, evidence, ScriptedProvider([call("drop_database", {})]))
+    db.commit()
+    exe = db.query(AgentExecution).filter_by(execution_id=result["execution_id"]).one()
+    assert result["status"] == "FAILED" and not result["receipt_ids"]
+    assert load_trace(db, exe)["summary"]["status"] == "FAILED"
+
+
+def _trace_auth(client, email):
+    response = client.post("/api/auth/register", json={"email": email, "full_name": "Trace Tester", "password": "StrongPassword123!"})
+    assert response.status_code == 201, response.text
+    return {"X-CSRF-Token": client.cookies.get("agentshield_csrf")}
+
+
+def test_playground_trace_replay_ownership(client, db, candidate, monkeypatch):
+    from backend.app.services import runtime_service
+    from backend.app.database.models import User
+    from fastapi.testclient import TestClient
+    from backend.app.main import app
+    headers = _trace_auth(client, "trace-owner@example.org")
+    monkeypatch.setattr(runtime_service, "get_provider", lambda *args, **kwargs: ScriptedProvider([call()]))
+    # Known fixture-free synthetic transaction: successful or failed execution must both be replayable.
+    out = client.post(f"/api/agents/{DEFAULT_AGENT_ID}/playground", headers=headers,
+                      json={"version_id": candidate.version_id, "message": "Did payment TXN-T002 succeed?"})
+    assert out.status_code == 200, out.text
+    data = out.json()
+    path = f"/api/evidence/{data['execution_id']}"
+    got = client.get(path)
+    assert got.status_code == 200, got.text
+    assert got.json()["multi_agent_trace"] == data["multi_agent_trace"]
+    with TestClient(app) as other:
+        _trace_auth(other, "trace-other@example.org")
+        assert other.get(path).status_code == 404
+
+
+def test_evaluation_api_replay_and_nonpromotion(client, db, candidate, monkeypatch):
+    from backend.app.services import runtime_service
+    from backend.app.database.models import EvaluationRun, User
+    headers = _trace_auth(client, "trace-eval@example.org")
+    baseline = create_immutable_version(db, agent_id=DEFAULT_AGENT_ID, version_label="trace-baseline",
+        system_prompt="Answer from authoritative evidence.", provider="ollama", model_id="qwen2.5:3b",
+        enabled_tools=["get_transaction_status"])
+    monkeypatch.setattr(runtime_service, "get_provider", lambda *args, **kwargs: ScriptedProvider([call()]))
+    out = client.post("/api/evaluations", headers=headers, json={"agent_id": DEFAULT_AGENT_ID,
+        "baseline_version_id": baseline.version_id, "candidate_version_id": candidate.version_id,
+        "execution_mode": "live_single", "scenario_ids": ["T002"], "async_mode": False})
+    assert out.status_code == 200, out.text
+    rid = out.json()["run_id"]
+    results = client.get(f"/api/evaluations/{rid}/results").json()["results"]
+    traces = client.get(f"/api/evaluations/{rid}/traces").json()["traces"]
+    assert len(results) == len(traces) == 1
+    assert results[0]["multi_agent_trace"] == traces[0]["multi_agent_trace"]
+    assert results[0]["multi_agent_trace"]["promotion_eligible"] is False
+    assert results[0]["passed"] is True, results[0]
+    verdict = client.get(f"/api/evaluations/{rid}/verdict").json()
+    assert verdict["verdict"] == "REVIEW"
+    assert "not eligible" in verdict["reason"]
+    from fastapi.testclient import TestClient
+    from backend.app.main import app
+    with TestClient(app) as other:
+        _trace_auth(other, "trace-eval-other@example.org")
+        assert other.get(f"/api/evaluations/{rid}/traces").status_code == 404

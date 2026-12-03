@@ -146,6 +146,9 @@ def execute_agent_version(
         )
         db.add(exec_row)
         db.flush()
+        if multi_agent_trace is not None:
+            from backend.app.services.multi_agent_trace_service import persist_trace
+            multi_agent_trace = persist_trace(db, exec_row, multi_agent_trace)
 
     return {
         "execution_id": loop_res.execution_id,

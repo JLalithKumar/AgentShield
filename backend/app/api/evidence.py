@@ -131,6 +131,8 @@ def get_execution_evidence(
 
     receipts = get_receipts_by_correlation(db, exe.correlation_id)
     verification_summary = verify_execution_evidence(db, exe, max_age_seconds=max_age_seconds)
+    from backend.app.services.multi_agent_trace_service import load_trace
+    multi_trace = load_trace(db, exe)
 
     return {
         "execution_id": exe.execution_id,
@@ -148,6 +150,7 @@ def get_execution_evidence(
         "receipt_ids": json.loads(exe.receipt_ids_json or "[]"),
         "authoritative_receipts": receipts,
         "evidence_verification": verification_summary,
+        **({"multi_agent_trace": multi_trace, "promotion_eligible": False} if multi_trace is not None else {}),
         "final_response": exe.final_response,
         "duration_ms": exe.duration_ms,
         "status": exe.status,

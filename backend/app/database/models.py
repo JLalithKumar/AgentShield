@@ -275,6 +275,16 @@ class AgentExecution(Base):
     created_at = Column(DateTime, default=utcnow_naive, nullable=False, index=True)
 
 
+class MultiAgentExecutionTrace(Base):
+    """Signed observational trace; never a source of release approval."""
+    __tablename__ = "multi_agent_execution_traces"
+
+    execution_id = Column(String(64), ForeignKey("agent_executions.execution_id"), primary_key=True)
+    payload_json = Column(Text, nullable=False)
+    key_id = Column(String(64), nullable=False)
+    signature = Column(String(64), nullable=False)
+
+
 class EvaluationRun(Base):
     __tablename__ = "evaluation_runs"
     __table_args__ = (
