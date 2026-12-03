@@ -461,6 +461,8 @@ def get_evaluation_verdict(
     return {
         "evaluation_id": run.run_id,
         "job_status": serialized["job_status"],
+        "completed_scenarios": serialized["completed_scenarios"],
+        "total_tests": serialized["total_tests"],
         "verdict": serialized["release_decision"],
         "release_decision": serialized["release_decision"],
         "reason": serialized["reason"],

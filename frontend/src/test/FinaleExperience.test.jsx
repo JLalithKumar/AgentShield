@@ -3,6 +3,7 @@ import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import App from '../App';
+import EvaluationConsole from '../EvaluationConsole';
 import ReleaseCheckpoint from '../ReleaseCheckpoint';
 import TraceExplorer from '../TraceExplorer';
 import HeroScene from '../components/scenes/HeroScene';
@@ -28,6 +29,33 @@ const events = [
 ];
 
 describe('Grand Finale interaction regressions', () => {
+  it('restores a deep-linked live run and its authenticated recorded events after remount', async () => {
+    const row = { ...scenario, execution_id: 'EXE-refresh', correlation_id: 'CORR-refresh' };
+    const run = { run_id: 'RUN-refresh', execution_mode: 'live_single', release_decision: 'REVIEW',
+      baseline_version: 'v1', candidate_version: 'v2', total_tests: 1, results: [row] };
+    const trace = { promotion_eligible: false, summary: { execution_id: row.execution_id, execution_mode: 'secure_multi_agent' },
+      events: [{ sequence: 1, execution_id: row.execution_id, component: 'payment_agent', event_type: 'tool_selection', status: 'COMPLETED' }] };
+    const fetchMock = vi.fn(async (url) => ({ ok: true, headers: new Headers({ 'content-type': 'application/json' }),
+      json: async () => String(url).endsWith('/results') ? { evaluation_id: run.run_id, results: [{ ...row, multi_agent_trace: trace }] } : run }));
+    vi.stubGlobal('fetch', fetchMock);
+    window.history.replaceState({}, '', '/app/trace?run=RUN-refresh');
+    const first = render(<App initialView="trace" />);
+    expect(await screen.findByText(/step 1: payment agent/i)).toBeVisible();
+    first.unmount();
+    render(<App initialView="trace" />);
+    expect(await screen.findByText(/step 1: payment agent/i)).toBeVisible();
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/api/evaluations/RUN-refresh/results'), expect.objectContaining({ credentials: 'include' }));
+    expect(fetchMock.mock.calls.every(([, options]) => !options?.method || options.method === 'GET')).toBe(true);
+  });
+
+  it('does not display a different run when a saved trace link is inaccessible', async () => {
+    window.history.replaceState({}, '', '/app/trace?run=RUN-inaccessible');
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 404 })));
+    render(<App initialView="trace" />);
+    expect(await screen.findByText('Saved trace unavailable')).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Open Evaluation History' })).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Selected timeline step details' })).not.toBeInTheDocument();
+  });
   it('navigates from the authenticated hub to each workspace entry point', async () => {
     const user = userEvent.setup();
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 503, json: async () => ({}) })));
@@ -103,6 +131,36 @@ describe('Grand Finale interaction regressions', () => {
     response.results[0].execution_id = 'EXE-other';
     expect((await enrichLiveRun(run)).results[0].multi_agent_trace).toBeUndefined();
   });
+
+  it('synchronizes terminal progress from final scenario counts, even when polling omits them', async () => {
+    const user = userEvent.setup();
+    const onRunComplete = vi.fn();
+    const base = { version_id: 'base', version_label: 'v1.0.0', provider: 'ollama', model_id: 'qwen2.5:3b' };
+    const cand = { ...base, version_id: 'cand', version_label: 'v2', runtime_config: { orchestration_mode: 'multi_agent' } };
+    const run = { run_id: 'RUN-progress', execution_mode: 'live_single', job_status: 'COMPLETED',
+      total_tests: 1, completed_scenarios: 1, passed: 1, failed: 0, release_decision: 'REVIEW',
+      baseline_version: base.version_label, candidate_version: cand.version_label,
+      results: [{ scenario_id: 'T002', passed: true }] };
+    vi.stubGlobal('fetch', vi.fn(async (url, init) => {
+      const path = String(url);
+      let body = {};
+      if (path.endsWith('/versions')) body = [base, cand];
+      else if (path.endsWith('/active-version')) body = { version: base };
+      else if (path.endsWith('/evaluations') && init?.method === 'POST') body = { run_id: run.run_id, job_status: 'QUEUED', total_tests: 1, completed_scenarios: 0 };
+      else if (path.endsWith('/verdict')) body = { job_status: 'COMPLETED', release_decision: 'REVIEW' };
+      else if (path.endsWith('/RUN-progress')) body = run;
+      else if (path.endsWith('/RUN-progress/results')) body = { evaluation_id: run.run_id, results: run.results };
+      return { ok: true, headers: new Headers({ 'content-type': 'application/json' }), json: async () => body };
+    }));
+    render(<EvaluationConsole candidate="v1.1" onRunComplete={onRunComplete} navigate={() => {}} />);
+    await user.click(screen.getByRole('tab', { name: 'Live Agent Evaluation (LLM + Tools)' }));
+    await screen.findAllByRole('option', { name: /v2/ });
+    await user.selectOptions(screen.getByLabelText('Live Evaluation Suite'), 'live_single');
+    await user.click(screen.getByRole('button', { name: 'Run Live Evaluation' }));
+    expect(await screen.findByText('1 / 1 scenarios', {}, { timeout: 5000 })).toBeVisible();
+    expect(screen.getByRole('progressbar', { name: 'Evaluation scenarios completed' })).toHaveAttribute('value', '1');
+    expect(onRunComplete).toHaveBeenCalledWith(expect.objectContaining({ completed_scenarios: 1, release_decision: 'REVIEW' }));
+  }, 10000);
 
   it('keeps replay unavailable when a saved result supplies evidence without events', () => {
     const run = { run_id: 'saved-run', release_decision: 'BLOCK', results: [scenario] };

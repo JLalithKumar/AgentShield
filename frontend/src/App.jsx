@@ -96,6 +96,15 @@ function routePathFor(workspace, view) {
   return `/app/${view}`;
 }
 
+function readTraceRunId() {
+  const value = new URLSearchParams(window.location.search).get('run');
+  return value && /^[A-Za-z0-9_-]{1,128}$/.test(value) ? value : null;
+}
+
+function tracePath(runId) {
+  return runId ? `/app/trace?run=${encodeURIComponent(runId)}` : '/app/trace';
+}
+
 export default function App({ initialView, initialUser }) {
   const initialLoc = parseInitialLocation(initialView);
   const [page, setPage] = useState(initialLoc.page);
@@ -105,6 +114,9 @@ export default function App({ initialView, initialUser }) {
   const [candidate, setCandidate] = useState('v1.1');
   const [run, setRun] = useState(null);
   const [source, setSource] = useState(null);
+  const [traceRunId, setTraceRunId] = useState(() => initialLoc.workspaceView === 'trace' ? readTraceRunId() : null);
+  const [traceRestoreError, setTraceRestoreError] = useState('');
+  const [traceRetry, setTraceRetry] = useState(0);
   const [selectedId, setSelectedId] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -135,6 +147,35 @@ export default function App({ initialView, initialUser }) {
   const historyRequestRef = useRef(null);
   const historyDetailRef = useRef(null);
   const selected = run?.results?.find(row => row.scenario_id === selectedId) || run?.results?.[0];
+  const traceRouteActive = page === 'app' && workspace === 'shield' && workspaceView === 'trace';
+  const traceNeedsRestore = Boolean(traceRunId && (source !== 'api' || run?.run_id !== traceRunId));
+
+  // A deep link contains only a run identifier. Evidence is fetched under the current session.
+  useEffect(() => {
+    if (!traceRouteActive || authChecking || !user || !traceRunId || !traceNeedsRestore) return;
+    const controller = new AbortController();
+    setTraceRestoreError('');
+    (async () => {
+      try {
+        const resp = await fetch(API_ENDPOINTS.evaluationDetails(traceRunId), {
+          credentials: 'include', signal: controller.signal,
+        });
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const data = await resp.json();
+        if (data?.run_id !== traceRunId) throw new Error('Unexpected evaluation identifier');
+        const restored = normalizeResponse(await enrichLiveRun(data, controller.signal));
+        if (controller.signal.aborted) return;
+        setRun(restored);
+        setSource('api');
+        setSelectedId(firstScenario(restored));
+        setCandidate(restored.candidate_version);
+        if (window.location.pathname === '/app/trace') window.history.replaceState({}, '', tracePath(traceRunId));
+      } catch {
+        if (!controller.signal.aborted) setTraceRestoreError('Could not restore this saved evaluation. Check your session or open Evaluation History.');
+      }
+    })();
+    return () => controller.abort();
+  }, [traceRouteActive, authChecking, user, traceRunId, traceNeedsRestore, traceRetry]);
 
   const fetchHistory = useCallback(async () => {
     historyRequestRef.current?.abort();
@@ -198,6 +239,8 @@ export default function App({ initialView, initialUser }) {
   useEffect(() => {
     function handlePopState() {
       const loc = parseInitialLocation();
+      setTraceRunId(loc.workspaceView === 'trace' ? readTraceRunId() : null);
+      setTraceRestoreError('');
       setPage(loc.page);
       setWorkspace(loc.workspace);
       setWorkspaceView(loc.workspaceView);
@@ -260,7 +303,13 @@ export default function App({ initialView, initialUser }) {
     document.documentElement.scrollTop = 0;
   }
 
-  function switchWorkspace(targetWs, defaultSubView = null) {
+  function openTraceLocation(id) {
+    setTraceRunId(id || null);
+    setTraceRestoreError('');
+    window.history?.pushState({}, '', tracePath(id));
+  }
+
+  function switchWorkspace(targetWs, defaultSubView = null, savedRunId = null) {
     const viewMap = {
       studio: defaultSubView || 'overview',
       shield: defaultSubView || 'evaluations',
@@ -284,7 +333,8 @@ export default function App({ initialView, initialUser }) {
     setWorkspace(targetWs);
     setWorkspaceView(nextView);
     if (typeof window !== 'undefined' && window.history) {
-      window.history.pushState({}, '', routePathFor(targetWs, nextView));
+      if (targetWs === 'shield' && nextView === 'trace') openTraceLocation(savedRunId || (source === 'api' ? run?.run_id : null));
+      else window.history.pushState({}, '', routePathFor(targetWs, nextView));
     }
     document.documentElement.scrollTop = 0;
   }
@@ -309,7 +359,8 @@ export default function App({ initialView, initialUser }) {
     setWorkspace(targetWs);
     setWorkspaceView(subView);
     if (typeof window !== 'undefined' && window.history) {
-      window.history.pushState({}, '', routePathFor(targetWs, subView));
+      if (targetWs === 'shield' && subView === 'trace') openTraceLocation(source === 'api' ? run?.run_id : null);
+      else window.history.pushState({}, '', routePathFor(targetWs, subView));
     }
     document.documentElement.scrollTop = 0;
   }
@@ -323,7 +374,8 @@ export default function App({ initialView, initialUser }) {
     }
     setWorkspaceView(next);
     if (typeof window !== 'undefined' && window.history) {
-      window.history.pushState({}, '', routePathFor(workspace, next));
+      if (workspace === 'shield' && next === 'trace') openTraceLocation(source === 'api' ? run?.run_id : null);
+      else window.history.pushState({}, '', routePathFor(workspace, next));
     }
     const main = document.getElementById('main-content');
     main?.focus({ preventScroll: true });
@@ -346,6 +398,9 @@ export default function App({ initialView, initialUser }) {
   }
 
   function preview(id) {
+    setTraceRunId(null);
+    setTraceRestoreError('');
+    if (traceRouteActive) window.history.replaceState({}, '', '/app/trace');
     showRun(createDemoRun(candidate), 'demo', id);
   }
 
@@ -354,7 +409,7 @@ export default function App({ initialView, initialUser }) {
     else preview(id);
     setWorkspace('shield');
     setWorkspaceView('trace');
-    window.history?.pushState({}, '', '/app/trace');
+    openTraceLocation(source === 'api' && run?.results?.some(row => row.scenario_id === id) ? run.run_id : null);
   }
 
   async function runBackend() {
@@ -424,7 +479,7 @@ export default function App({ initialView, initialUser }) {
     if (saved.results && saved.results.length > 0 && !isLiveRun(saved)) {
       showRun(saved, 'api');
       setCandidate(saved.candidate_version);
-      switchWorkspace('shield', 'trace');
+      switchWorkspace('shield', 'trace', saved.run_id);
       return;
     }
 
@@ -443,7 +498,7 @@ export default function App({ initialView, initialUser }) {
         const record = { ...existing, ...fullRun, recorded_at: fullRun.created_at || existing?.recorded_at };
         return existing ? previous.map(item => item.run_id === fullRun.run_id ? record : item) : [record, ...previous];
       });
-      switchWorkspace('shield', 'trace');
+      switchWorkspace('shield', 'trace', fullRun.run_id);
     } catch {
       if (!controller.signal.aborted) {
         setHistoryError('Could not load the saved evidence for this evaluation.');
@@ -564,6 +619,8 @@ export default function App({ initialView, initialUser }) {
       abortControllerRef.current = null;
     }
     setLoading(false);
+    setTraceRunId(null);
+    setTraceRestoreError('');
     setUser(null);
     setRun(null);
     setSelectedId(null);
@@ -795,11 +852,15 @@ export default function App({ initialView, initialUser }) {
         )}
         {workspace === 'shield' && workspaceView === 'trace' && (
           <TraceExplorer
-            run={run}
-            source={source}
-            selected={selected}
+            run={traceNeedsRestore ? null : run}
+            source={traceNeedsRestore ? null : source}
+            selected={traceNeedsRestore ? null : selected}
             onSelect={setSelectedId}
             onPreview={() => preview()}
+            onHistory={() => navigateWorkspaceView('history')}
+            restoring={traceNeedsRestore && !traceRestoreError}
+            restoreError={traceNeedsRestore ? traceRestoreError : ''}
+            onRetryRestore={() => { setTraceRestoreError(''); setTraceRetry(v => v + 1); }}
             loading={loading}
           />
         )}

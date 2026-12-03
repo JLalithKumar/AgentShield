@@ -47,7 +47,7 @@ function Workflow({ onBrowse }) {
           <span aria-hidden="true"><Icon name="shield" /></span>
           <div>
             <strong>5. Release Gate</strong>
-            <p>Independent gate evaluates ALLOW or BLOCK policy.</p>
+            <p>Independent gate evaluates ALLOW, BLOCK or REVIEW policy.</p>
           </div>
         </li>
       </ol>
@@ -504,7 +504,17 @@ export default function EvaluationConsole({
       if (signal.aborted) return;
       if (!pollRes) throw new Error('The job is still running. Check Evaluation History for its latest status.');
       const enriched = await enrichLiveRun({ ...pollRes, run_id: pollRes.run_id || evalId }, signal);
-      if (!signal.aborted) onRunComplete?.(normalizeResponse(enriched));
+      if (!signal.aborted) {
+        const finalRun = normalizeResponse(enriched);
+        // Verdict polling may omit progress fields on older servers. Use the
+        // final reported count, not the pass count or terminal status alone.
+        setLiveProgress((prev) => ({
+          ...(prev || {}),
+          ...finalRun,
+          completed_scenarios: finalRun.completed_scenarios ?? finalRun.results.length,
+        }));
+        onRunComplete?.(finalRun);
+      }
     } catch (err) {
       if (!signal.aborted) setLiveError(err.message || 'Live evaluation execution failed.');
     } finally {

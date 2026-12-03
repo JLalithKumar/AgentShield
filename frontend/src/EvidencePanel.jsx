@@ -42,13 +42,14 @@ function EvidenceFields({ evidence, row }) {
               <tr key={field}>
                 <th scope="row">{field}</th>
                 <td>{expected == null ? 'Not supplied' : amount ? formatCurrency(expected, evidence?.currency || '') : publicText(expected)}</td>
-                <td>{observed == null ? 'Not supplied' : amount ? formatCurrency(observed, claim.currency || '') : publicText(observed)}</td>
+                <td>{observed == null ? 'Not extracted' : amount ? formatCurrency(observed, claim.currency || '') : publicText(observed)}</td>
                 <td><Badge tone={available ? (matches ? 'success' : 'danger') : 'neutral'}>{available ? (matches ? 'Match' : 'Mismatch') : 'Unavailable'}</Badge></td>
               </tr>
             );
           })}
         </tbody>
       </table>
+      <p className="muted" style={{ fontSize: '12px', margin: '8px 0' }}>Not extracted means the evaluator did not provide a structured claim for this field. The response may still mention it; unavailable comparisons are not matches.</p>
     </div>
   );
 }

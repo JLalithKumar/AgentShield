@@ -407,12 +407,16 @@ function ExecutionTimeline({ events, row, run, source }) {
   );
 }
 
-export default function TraceExplorer({ run, source, selected, onSelect, onPreview, loading }) {
+export default function TraceExplorer({ run, source, selected, onSelect, onPreview, loading, onHistory, restoring, restoreError, onRetryRestore }) {
   const [onlyFailed, setOnlyFailed] = useState(false);
 
-  if (!run) return <section className="panel"><EmptyState icon="activity" title="No evaluation trace yet"
-    action={<button className="secondary" disabled={loading} onClick={onPreview}>Load demo trace</button>}>
-    Run an evaluation or preview a synthetic trace to inspect scenario evidence.
+  if (!run) return <section className="panel"><EmptyState icon="activity" title={restoring ? 'Restoring saved evaluation…' : restoreError ? 'Saved trace unavailable' : 'No evaluation trace yet'}
+    action={<div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'center' }}>
+      {onHistory && <button className="secondary" onClick={onHistory}>Open Evaluation History</button>}
+      {restoreError && <button className="secondary" onClick={onRetryRestore}>Retry saved trace</button>}
+      {!restoring && <button className="secondary" disabled={loading} onClick={onPreview}>Load demo trace</button>}
+    </div>}>
+    {restoring ? 'Retrieving recorded evidence from the backend.' : restoreError || 'Open a saved evaluation from History, run a new evaluation, or preview a synthetic trace.'}
   </EmptyState></section>;
 
   const failedCount = run.results.filter(r => r.passed === false).length;
