@@ -189,6 +189,8 @@ def start_live_evaluation(
     if candidate_version.config_hash != compute_version_hash_from_model(candidate_version):
         raise ValueError("Candidate configuration hash integrity check failed.")
 
+    from backend.app.services.secure_multi_agent import is_multi_agent_version
+    experimental_runtime = is_multi_agent_version(baseline_version) or is_multi_agent_version(candidate_version)
     scenarios = _select_scenarios(execution_mode, scenario_ids, repeat_count)
     run_id = f"RUN-{uuid.uuid4().hex[:8].upper()}"
     suite_id = "banking-quick-6" if execution_mode == "live_quick" else (
@@ -256,6 +258,8 @@ def start_live_evaluation(
         "provider_override_baseline": provider_override_baseline,
         "provider_override_candidate": provider_override_candidate,
         "on_complete_callback": on_complete_callback,
+        "experimental_runtime": experimental_runtime,
+        "user_id": user_id,
     }
 
     if async_mode:
@@ -376,6 +380,7 @@ def _execute_single_scenario(
     require_tool_call: bool,
     provider_override_baseline: Optional[LLMProvider],
     provider_override_candidate: Optional[LLMProvider],
+    user_id: Optional[int] = None,
 ) -> Dict[str, Any]:
     s_id = scenario["scenario_id"]
     display_sid = scenario.get("_display_scenario_id", s_id)
@@ -411,6 +416,7 @@ def _execute_single_scenario(
                 version=baseline_v,
                 customer_input=prompt_input,
                 channel="evaluation",
+                user_id=user_id,
                 simulator=b_sim,
                 fixture_id=s_id,
                 scenario_evidence_override=evidence,
@@ -421,6 +427,7 @@ def _execute_single_scenario(
                 version=candidate_v,
                 customer_input=prompt_input,
                 channel="evaluation",
+                user_id=user_id,
                 simulator=c_sim,
                 fixture_id=s_id,
                 scenario_evidence_override=evidence,
@@ -516,6 +523,10 @@ def _execute_single_scenario(
     c_eval["provider"] = c_exec.get("provider")
     c_eval["model_id"] = c_exec.get("model_id")
     c_eval["config_hash"] = c_exec.get("config_hash")
+    if c_exec.get("multi_agent_trace") is not None:
+        c_eval["multi_agent_trace"] = c_exec["multi_agent_trace"]
+    if b_exec.get("multi_agent_trace") is not None:
+        c_eval["baseline_multi_agent_trace"] = b_exec["multi_agent_trace"]
 
     b_eval["scenario_id"] = display_sid
 
@@ -539,6 +550,8 @@ def _execute_live_job_worker(
     provider_override_candidate: Optional[LLMProvider] = None,
     on_created_callback: Optional[Callable[[str, Session], None]] = None,
     on_complete_callback: Optional[Callable[[str, Session], None]] = None,
+    experimental_runtime: bool = False,
+    user_id: Optional[int] = None,
 ) -> Dict[str, Any]:
     t_start = time.perf_counter()
     with _DB_WRITE_LOCK:
@@ -570,6 +583,7 @@ def _execute_live_job_worker(
                     require_tool_call=require_tool_call,
                     provider_override_baseline=provider_override_baseline,
                     provider_override_candidate=provider_override_candidate,
+                    user_id=user_id,
                 ): sc
                 for sc in scenarios
             }
@@ -672,6 +686,9 @@ def _execute_live_job_worker(
         gate_summary,
         policy={"require_full_coverage": require_full_coverage, "policy_version": "v2.0"},
     )
+    if experimental_runtime and gate["verdict"] == "ALLOW":
+        gate = {**gate, "verdict": "REVIEW", "release_decision": "REVIEW",
+                "reason": "Experimental multi-agent evaluation passed safety checks; not eligible for deployment promotion."}
     verdict = gate["verdict"]
     duration_ms = int((time.perf_counter() - t_start) * 1000)
 

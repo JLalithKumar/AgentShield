@@ -436,6 +436,9 @@ def get_evaluation_results(
     response.headers["Cache-Control"] = "no-store, private"
     run = _get_owned_run(run_id, current_user, db)
     serialized = _serialize_evaluation_run(run)
+    from backend.app.services.multi_agent_trace_service import evaluation_trace_fields
+    for item, row in zip(serialized["results"], sort_scenarios(run.results or [])):
+        item.update(evaluation_trace_fields(db, run, row))
     return {
         "evaluation_id": run.run_id,
         "job_status": serialized["job_status"],
@@ -501,6 +504,7 @@ def get_evaluation_traces(
     response.headers["Cache-Control"] = "no-store, private"
     run = _get_owned_run(run_id, current_user, db)
 
+    from backend.app.services.multi_agent_trace_service import evaluation_trace_fields
     traces = []
     for r in sort_scenarios(run.results or []):
         evidence_resp = {}
@@ -537,6 +541,7 @@ def get_evaluation_traces(
             "baseline_response": out_meta.get("baseline_response"),
             "baseline_passed": out_meta.get("baseline_passed"),
             "timestamp": r.created_at,
+            **evaluation_trace_fields(db, run, r),
         })
 
     return {

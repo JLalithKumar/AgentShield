@@ -314,6 +314,20 @@ def get_active_deployment(
     )
 
 
+def _runtime_is_experimental(version: AgentVersion) -> bool:
+    try:
+        options = json.loads(version.runtime_config_json or "{}")
+    except (TypeError, ValueError):
+        return True
+    return not isinstance(options, dict) or options.get("orchestration_mode") == "multi_agent"
+
+
+def _ensure_deployable_runtime(version: AgentVersion) -> None:
+    """Experimental multi-agent path must not become an active customer deployment."""
+    if _runtime_is_experimental(version):
+        raise ValueError("Multi-agent runtime is not eligible for deployment until customer-serving validation is complete.")
+
+
 def request_evaluate_and_deploy(
     db: Session,
     *,
@@ -372,6 +386,7 @@ def request_evaluate_and_deploy(
 
     if not verify_version_config_hash(candidate):
         raise ValueError("Candidate configuration hash mismatch; refusing deployment request.")
+    _ensure_deployable_runtime(candidate)
 
     try:
         cand_adapter = json.loads(candidate.tool_adapter_config_json or "{}")
@@ -571,6 +586,9 @@ def finalize_deployment_request(
         elif not candidate or candidate.agent_id != dep_req.agent_id:
             forced_verdict = "BLOCK"
             block_or_review_reason = "Candidate version missing or belongs to a different agent."
+        elif _runtime_is_experimental(candidate):
+            forced_verdict = "REVIEW"
+            block_or_review_reason = "Experimental multi-agent runtime is not eligible for deployment."
         elif not baseline or baseline.agent_id != dep_req.agent_id or not verify_version_config_hash(baseline):
             forced_verdict = "REVIEW"
             block_or_review_reason = "Baseline version record missing or failed integrity check."
@@ -893,6 +911,7 @@ def rollback_deployment(
             raise ValueError("Target version is already active; rollback is unnecessary.")
         if not verify_version_config_hash(target):
             raise ValueError("Target version config hash integrity check failed.")
+        _ensure_deployable_runtime(target)
 
         try:
             target_adapter = json.loads(target.tool_adapter_config_json or "{}")
