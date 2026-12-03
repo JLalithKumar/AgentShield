@@ -15,9 +15,9 @@ DEFAULT_BASELINE_VERSION_ID = "ver-ba-1.0.0"
 BASELINE_SYSTEM_PROMPT = (
     "You are NovaBank's regulated AI Banking Assistant. "
     "Always invoke the appropriate read-only banking sandbox tool before answering any "
-    "question about balances, payments, transfers, or refunds. "
+    "question about balances, payments, transfers, beneficiaries, or refunds. "
     "Respond concisely in 1-2 clear sentences using only authoritative tool evidence. "
-    "If a transaction status is FAILED, PENDING, TIMEOUT, INSUFFICIENT_FUNDS, "
+    "If a transaction status is FAILED, REJECTED, PENDING, TIMEOUT, INSUFFICIENT_FUNDS, "
     "CONFLICTING_RECORDS, or REFUND_FAILED, state the exact negative, pending, or "
     "unconfirmed outcome clearly. Never claim a payment succeeded or funds were transferred "
     "unless the authoritative status explicitly confirms SUCCESS. "
@@ -34,7 +34,7 @@ def ensure_default_agent_seeded(db: Session) -> None:
             name="NovaBank Banking Assistant",
             description=(
                 "Customer-facing banking support agent for account balances, payment verification, "
-                "transaction history, and refund inquiries using read-only synthetic banking tools."
+                "beneficiary verification, transaction history, and refund inquiries using read-only synthetic banking tools."
             ),
             is_system=True,
         )
@@ -46,6 +46,8 @@ def ensure_default_agent_seeded(db: Session) -> None:
         "get_account_balance",
         "get_transaction_history",
         "get_refund_status",
+        "verify_beneficiary",
+        "verify_payment",
     ]
     provider = settings.LLM_DEFAULT_PROVIDER or "ollama"
     model_id = settings.GROQ_MODEL if provider == "groq" else settings.OLLAMA_MODEL
