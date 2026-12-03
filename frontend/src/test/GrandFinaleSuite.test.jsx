@@ -195,4 +195,65 @@ describe('Three-Workspace Grand Finale Suite', () => {
     await user.click(screen.getByRole('button', { name: /^release audit$/i }));
     expect(await screen.findByText(/critical mismatch on t002/i)).toBeInTheDocument();
   });
+
+  it('supports AgentStudio agent creation, read-only multi-agent topology inspection, and REVIEW promotion disablement', async () => {
+    const user = userEvent.setup();
+    const fetchMock = stubSuiteApi({
+      deployResult: {
+        request_id: 'DREQ-REV-1',
+        candidate_version_id: 'ver-cand-2',
+        status: 'REVIEW_REQUIRED',
+        release_verdict: 'REVIEW',
+        promoted: false,
+        evaluation_id: 'RUN-REV-1',
+        candidate_version_label: 'cand-2',
+        candidate_config_hash: 'b'.repeat(64),
+        current_active_version_label: 'v1.0.0',
+        decision_reason: 'Incomplete evaluation; held for manual review.',
+      },
+    });
+    render(<App initialView="studio:overview" />);
+
+    expect(await screen.findByText(/read-only runtime topology/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /banking sandbox/i }));
+    expect(screen.getByRole('region', { name: /inspecting banking sandbox/i })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /\+ new agent/i }));
+    await user.type(screen.getByLabelText(/agent name/i), 'Claims Review Agent');
+    await user.click(screen.getByRole('button', { name: /register agent/i }));
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/\/api\/agents$/), expect.objectContaining({ method: 'POST' }));
+
+    await user.click(screen.getByRole('button', { name: /^deployments$/i }));
+    await user.click(screen.getByRole('button', { name: /^evaluate & deploy$/i }));
+    expect(await screen.findByText(/promotion is disabled for verdict review/i)).toBeInTheDocument();
+  });
+
+  it('displays severity distribution chart, search filter, and Multi-Agent Trace Explorer timeline', async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    await user.click(screen.getByRole('button', { name: /preview demo data/i }));
+    expect(screen.getByRole('region', { name: /baseline comparison and severity distribution/i })).toBeInTheDocument();
+
+    const searchBox = screen.getByRole('searchbox', { name: /search scenario results/i });
+    await user.type(searchBox, 'T002');
+    expect(screen.getByText('1 of 32 shown')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /^trace explorer$/i }));
+    expect(await screen.findByRole('heading', { name: /multi-agent observable execution timeline/i })).toBeInTheDocument();
+    expect(screen.getByRole('note', { name: /first observable safety violation/i })).toBeInTheDocument();
+  });
+
+  it('never displays fabricated balances when NovaBank overview API fails', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: false,
+      status: 503,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      json: async () => ({ detail: 'Banking sandbox unavailable' }),
+    })));
+    render(<App initialView="novabank:overview" />);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Banking sandbox unavailable');
+    expect(screen.queryByText('USD 3,800.00')).not.toBeInTheDocument();
+  });
 });

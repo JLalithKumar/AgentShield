@@ -295,19 +295,22 @@
 }
 
 .novabank-balance-hero {
-  background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
-  color: #ffffff;
+  background: linear-gradient(135deg, #ffffff 0%, #eff6ff 100%);
+  color: var(--text);
+  border: 1px solid var(--primary-border);
   border-radius: 14px;
   padding: 22px 24px;
   display: flex;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 16px;
+  gap: 20px;
+  box-shadow: var(--shadow);
 }
 
 .novabank-balance-hero small {
-  color: #94a3b8;
+  color: var(--secondary);
   font-size: 12px;
+  font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.05em;
 }
@@ -315,6 +318,185 @@
 .novabank-balance-hero strong {
   display: block;
   font-size: 28px;
-  color: #ffffff;
+  color: var(--text);
   margin-top: 4px;
+}
+
+.mobile-ws-picker {
+  display: none;
+  gap: 6px;
+  margin: 0 4px 14px;
+  flex-wrap: wrap;
+}
+
+.mobile-ws-btn {
+  flex: 1 1 auto;
+  padding: 6px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--background);
+  color: var(--secondary);
+}
+
+.mobile-ws-btn.active {
+  background: var(--primary-light);
+  border-color: var(--primary-border);
+  color: var(--primary);
+}
+
+@media (max-width: 760px) {
+  .workspace-switcher {
+    flex-wrap: wrap;
+  }
+  .mobile-ws-picker {
+    display: flex;
+  }
+}
+
+/* Multi-Agent Light Architecture Canvas */
+.ma-canvas-wrap {
+  background: radial-gradient(circle, #cbd5e1 1px, transparent 1px), #f8fafc;
+  background-size: 18px 18px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 18px;
+}
+
+.ma-nodes-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.ma-node-btn {
+  flex: 1 1 160px;
+  min-width: 155px;
+  text-align: left;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-xs);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.ma-node-btn:hover {
+  border-color: var(--primary);
+}
+
+.ma-node-btn.selected {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--primary-light), var(--shadow);
+}
+
+.ma-node-btn.violation {
+  border-color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.ma-node-step {
+  display: inline-block;
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--primary);
+  margin-bottom: 4px;
+}
+
+.ma-node-title {
+  display: block;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.ma-node-sub {
+  display: block;
+  margin-top: 4px;
+  font-size: 11.5px;
+  color: var(--secondary);
+  line-height: 1.35;
+}
+
+.ma-connector {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--primary);
+  font-weight: 700;
+  font-size: 16px;
+  flex-shrink: 0;
+}
+
+.ma-inspector {
+  margin-top: 14px;
+  padding: 14px 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+/* Charts & Distribution Bars (Data-backed, light theme) */
+.dist-bar-track {
+  display: flex;
+  width: 100%;
+  height: 14px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--surface-secondary);
+  border: 1px solid var(--border);
+}
+
+.dist-seg-pass { background: var(--success); }
+.dist-seg-fail { background: var(--danger); }
+.dist-seg-inconclusive { background: var(--warning); }
+
+.sev-bar-row {
+  display: grid;
+  grid-template-columns: 90px 1fr 48px;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+}
+
+.sev-bar-track {
+  height: 8px;
+  background: var(--surface-secondary);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.sev-bar-fill {
+  height: 100%;
+  border-radius: 999px;
+}
+
+.timeline-step-btn {
+  width: 100%;
+  text-align: left;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.timeline-step-btn:hover {
+  border-color: var(--primary-border);
+}
+
+.timeline-step-btn.active {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 2px var(--primary-light);
+}
+
+.timeline-step-btn.violation {
+  border-color: var(--danger-border);
+  background: var(--danger-soft);
 }

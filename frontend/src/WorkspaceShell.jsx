@@ -139,6 +139,24 @@ export default function WorkspaceShell({
               <strong>{user ? user.full_name : 'Code Battalions'}</strong>
             </div>
           </div>
+          {onSwitchWorkspace && expanded && (
+            <div className="mobile-ws-picker" role="group" aria-label="Switch workspace">
+              {WORKSPACES.map((ws) => (
+                <button
+                  key={`mobile-${ws.id}`}
+                  type="button"
+                  className={`mobile-ws-btn ${workspace === ws.id ? 'active' : ''}`}
+                  aria-pressed={workspace === ws.id}
+                  onClick={() => {
+                    setExpanded(false);
+                    onSwitchWorkspace(ws.id);
+                  }}
+                >
+                  {ws.label}
+                </button>
+              ))}
+            </div>
+          )}
           <nav aria-label="Primary navigation">
             {onGoHome && (
               <button
@@ -194,6 +212,7 @@ export default function WorkspaceShell({
                     <button
                       type="button"
                       className={`workspace-tab ${workspace === ws.id ? 'active' : ''}`}
+                      aria-pressed={workspace === ws.id}
                       onClick={() => onSwitchWorkspace(ws.id)}
                     >
                       {ws.label}

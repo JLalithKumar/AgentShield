@@ -5,6 +5,120 @@ import { statusClass } from '../runDisplay';
 
 const DEFAULT_AGENT_ID = 'banking-assistant';
 
+function MultiAgentArchitectureCanvas({ configSource, toolsCatalog, providerHealth }) {
+  const [selectedNodeId, setSelectedNodeId] = useState('coordinator');
+  const enabledTools = configSource?.enabled_tools || [];
+  const adapterMode = configSource?.adapter_mode || configSource?.tool_adapter_config?.adapter_mode || 'authoritative';
+  const nodes = [
+    {
+      id: 'coordinator',
+      step: 'Stage 1',
+      title: 'Coordinator',
+      sub: `Routes request · max ${configSource?.max_tool_iterations ?? 4} tool steps`,
+      details: [
+        ['Role', 'Validates session context and enforces immutable version pointer'],
+        ['Max Tool Iterations', String(configSource?.max_tool_iterations ?? 4)],
+        ['Request Timeout', `${configSource?.request_timeout_seconds ?? 30}s`],
+        ['Config SHA-256', configSource?.config_hash ? `${configSource.config_hash.slice(0, 16)}...` : 'Draft (unsaved snapshot)'],
+      ],
+    },
+    {
+      id: 'payment-agent',
+      step: 'Stage 2',
+      title: 'Payment Agent',
+      sub: `${configSource?.provider || 'ollama'} / ${configSource?.model_id || 'qwen2.5:3b'}`,
+      details: [
+        ['LLM Provider', configSource?.provider || 'ollama'],
+        ['Model Identifier', configSource?.model_id || 'qwen2.5:3b'],
+        ['Provider Status', providerHealth?.providers?.[configSource?.provider || 'ollama']?.healthy ? 'Healthy' : 'Offline / Unconfigured'],
+        ['Temperature', String(configSource?.temperature ?? 0)],
+      ],
+    },
+    {
+      id: 'banking-sandbox',
+      step: 'Stage 3',
+      title: 'Banking Sandbox',
+      sub: `${enabledTools.length} read-only tools · ${adapterMode}`,
+      details: [
+        ['Enabled Allowlist', enabledTools.length ? enabledTools.join(', ') : 'None enabled'],
+        ['Tool Adapter Mode', adapterMode],
+        ['Catalog Read-Only Tools', `${toolsCatalog.length} schema-validated tools`],
+      ],
+    },
+    {
+      id: 'evidence-verifier',
+      step: 'Stage 4',
+      title: 'Evidence Verification Service',
+      sub: 'Persists BankingToolReceipt & validates claims',
+      details: [
+        ['Receipt Capture', 'Independent BankingToolReceipt persisted per tool call'],
+        ['Verification Scope', 'Cross-checks agent claims against authoritative core ledger'],
+        ['Release Gate Policy', 'v2.0 (ALLOW / BLOCK / REVIEW)'],
+      ],
+    },
+    {
+      id: 'response-agent',
+      step: 'Stage 5',
+      title: 'Response Agent',
+      sub: `Grounded customer reply · max ${configSource?.max_output_tokens ?? 512} tok`,
+      details: [
+        ['Max Output Tokens', String(configSource?.max_output_tokens ?? 512)],
+        ['Safety Controls', 'Strips private reasoning blocks and redacts secret tokens'],
+        ['System Prompt Preview', (configSource?.system_prompt || '').slice(0, 140) || 'Not configured'],
+      ],
+    },
+  ];
+  const inspected = nodes.find((n) => n.id === selectedNodeId) || nodes[0];
+
+  return (
+    <section className="panel card-padded" aria-label="Multi-agent runtime workflow architecture">
+      <header className="panel-heading" style={{ padding: 0, marginBottom: '12px', border: 0 }}>
+        <div>
+          <h2>Multi-Agent Runtime Architecture</h2>
+          <p>Inspect how the active or drafted configuration executes across the five runtime components.</p>
+        </div>
+        <Badge tone="blue">READ-ONLY RUNTIME TOPOLOGY</Badge>
+      </header>
+      <div className="ma-canvas-wrap">
+        <div className="ma-nodes-row" role="list" aria-label="Multi-agent pipeline nodes">
+          {nodes.map((node, idx) => (
+            <div key={node.id} role="listitem" style={{ display: 'contents' }}>
+              <button
+                type="button"
+                className={`ma-node-btn ${selectedNodeId === node.id ? 'selected' : ''}`}
+                aria-pressed={selectedNodeId === node.id}
+                onClick={() => setSelectedNodeId(node.id)}
+              >
+                <span className="ma-node-step">{node.step}</span>
+                <strong className="ma-node-title">{node.title}</strong>
+                <span className="ma-node-sub">{node.sub}</span>
+              </button>
+              {idx < nodes.length - 1 && (
+                <span className="ma-connector" aria-hidden="true">→</span>
+              )}
+            </div>
+          ))}
+        </div>
+
+        <div className="ma-inspector" role="region" aria-label={`Inspecting ${inspected.title}`}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', gap: '8px', flexWrap: 'wrap' }}>
+            <strong style={{ fontSize: '13.5px' }}>Component Configuration: {inspected.title}</strong>
+            <span style={{ fontSize: '12px', color: 'var(--secondary)' }}>Read-only topology inspection</span>
+          </div>
+          <div className="debug-kv">
+            {inspected.details.map(([k, v]) => (
+              <div key={k}>
+                <small>{k}</small>
+                <span style={{ textAlign: 'right', maxWidth: '70%' }}>{v}</span>
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}
+
 const EXPERIMENT_PRESETS = {
   prompt_regression: {
     labelSuffix: 'exp-a-prompt-regression',
@@ -30,6 +144,12 @@ const EXPERIMENT_PRESETS = {
 };
 
 export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun }) {
+  const [agents, setAgents] = useState([]);
+  const [selectedAgentId, setSelectedAgentId] = useState(DEFAULT_AGENT_ID);
+  const [showCreateAgent, setShowCreateAgent] = useState(false);
+  const [newAgentName, setNewAgentName] = useState('');
+  const [newAgentDesc, setNewAgentDesc] = useState('');
+
   const [agent, setAgent] = useState(null);
   const [versions, setVersions] = useState([]);
   const [activeVersion, setActiveVersion] = useState(null);
@@ -81,23 +201,26 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
   const [rollbackTargetId, setRollbackTargetId] = useState('');
   const [rollbackReason, setRollbackReason] = useState('Restore verified safe baseline after incident review.');
 
-  const loadStudioData = useCallback(async (showSpinner = true) => {
+  const loadStudioData = useCallback(async (showSpinner = true, agentIdOverride = null) => {
+    const targetAgentId = agentIdOverride || selectedAgentId || DEFAULT_AGENT_ID;
     if (showSpinner) {
       setLoading(true);
     }
     setError('');
     try {
-      const [ag, vers, activeRes, health, mods, tools, deps, reqs, logs] = await Promise.all([
-        apiRequest(API_ENDPOINTS.agentDetails(DEFAULT_AGENT_ID)),
-        apiRequest(API_ENDPOINTS.agentVersions(DEFAULT_AGENT_ID)),
-        apiRequest(API_ENDPOINTS.agentActiveVersion(DEFAULT_AGENT_ID)),
+      const [agentsList, ag, vers, activeRes, health, mods, tools, deps, reqs, logs] = await Promise.all([
+        apiRequest(API_ENDPOINTS.agents).catch(() => []),
+        apiRequest(API_ENDPOINTS.agentDetails(targetAgentId)),
+        apiRequest(API_ENDPOINTS.agentVersions(targetAgentId)),
+        apiRequest(API_ENDPOINTS.agentActiveVersion(targetAgentId)).catch(() => null),
         apiRequest(API_ENDPOINTS.modelsHealth),
         apiRequest(API_ENDPOINTS.models),
         apiRequest(API_ENDPOINTS.tools),
-        apiRequest(`${API_ENDPOINTS.deployments}?agent_id=${encodeURIComponent(DEFAULT_AGENT_ID)}`),
-        apiRequest(`${API_ENDPOINTS.deploymentRequests}?agent_id=${encodeURIComponent(DEFAULT_AGENT_ID)}`),
-        apiRequest(`${API_ENDPOINTS.deploymentAuditLogs}?agent_id=${encodeURIComponent(DEFAULT_AGENT_ID)}`),
+        apiRequest(`${API_ENDPOINTS.deployments}?agent_id=${encodeURIComponent(targetAgentId)}`),
+        apiRequest(`${API_ENDPOINTS.deploymentRequests}?agent_id=${encodeURIComponent(targetAgentId)}`),
+        apiRequest(`${API_ENDPOINTS.deploymentAuditLogs}?agent_id=${encodeURIComponent(targetAgentId)}`),
       ]);
+      if (Array.isArray(agentsList)) setAgents(agentsList);
       setAgent(ag);
       setVersions(Array.isArray(vers) ? vers : []);
       setActiveVersion(activeRes?.version || null);
@@ -137,7 +260,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [selectedAgentId]);
 
   useEffect(() => {
     let active = true;
@@ -171,7 +294,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
     setError('');
     setBanner(null);
     try {
-      const created = await apiRequest(API_ENDPOINTS.agentVersions(DEFAULT_AGENT_ID), {
+      const created = await apiRequest(API_ENDPOINTS.agentVersions(selectedAgentId), {
         method: 'POST',
         body: JSON.stringify({
           version_label: draft.version_label.trim() || `cand-${versions.length + 1}`,
@@ -215,7 +338,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
     setPlaygroundBusy(true);
     setError('');
     try {
-      const res = await apiRequest(API_ENDPOINTS.agentPlayground(DEFAULT_AGENT_ID), {
+      const res = await apiRequest(API_ENDPOINTS.agentPlayground(selectedAgentId), {
         method: 'POST',
         body: JSON.stringify({
           version_id: playgroundVersionId || activeVersion?.version_id,
@@ -236,7 +359,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
     setError('');
     try {
       const diff = await apiRequest(
-        API_ENDPOINTS.agentVersionsCompare(DEFAULT_AGENT_ID, compareBaseId, compareCandId)
+        API_ENDPOINTS.agentVersionsCompare(selectedAgentId, compareBaseId, compareCandId)
       );
       setCompareResult(diff);
     } catch (err) {
@@ -261,7 +384,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
       const out = await apiRequest(API_ENDPOINTS.deployments, {
         method: 'POST',
         body: JSON.stringify({
-          agent_id: DEFAULT_AGENT_ID,
+          agent_id: selectedAgentId,
           candidate_version_id: targetId,
           environment: 'sandbox',
           execution_mode: deployMode,
@@ -278,6 +401,73 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
       await loadStudioData();
     } catch (err) {
       setError(err.message || 'Evaluate & Deploy request failed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleEvaluateOnly(candidateIdOverride = null) {
+    const targetId = candidateIdOverride || selectedCandidateId;
+    if (!targetId) return;
+    setBusy(true);
+    setError('');
+    setDeployResult(null);
+    setBanner({ tone: 'blue', text: 'Submitting candidate to AgentShield safety evaluation (no auto-promotion)...' });
+    try {
+      const evalOut = await apiRequest(API_ENDPOINTS.evaluations, {
+        method: 'POST',
+        body: JSON.stringify({
+          agent_id: selectedAgentId,
+          baseline_version_id: activeVersion?.version_id || null,
+          candidate_version_id: targetId,
+          execution_mode: deployMode,
+          async_mode: false,
+        }),
+      });
+      const verdict = String(evalOut.release_decision || evalOut.verdict || 'REVIEW').toUpperCase();
+      setDeployResult({
+        request_id: evalOut.evaluation_id || evalOut.run_id,
+        evaluation_id: evalOut.evaluation_id || evalOut.run_id,
+        candidate_version_id: targetId,
+        release_verdict: verdict,
+        status: verdict === 'ALLOW' ? 'ELIGIBLE_FOR_PROMOTION' : (verdict === 'BLOCK' ? 'BLOCKED' : 'REVIEW_REQUIRED'),
+        decision_reason: evalOut.reason || `Evaluation finished with verdict ${verdict}.`,
+        candidate_version_label: evalOut.candidate_version,
+        candidate_config_hash: evalOut.candidate_config_hash,
+        current_active_version_label: activeVersion?.version_label || 'N/A',
+        promoted: false,
+      });
+      setBanner({
+        tone: verdict === 'ALLOW' ? 'success' : 'danger',
+        text: verdict === 'ALLOW'
+          ? `Evaluation ALLOW: ${evalOut.candidate_version} is eligible for promotion (active pointer unchanged until deployed).`
+          : `Evaluation ${verdict}: promotion is disabled; active version remains ${activeVersion?.version_label || 'baseline'}.`,
+      });
+    } catch (err) {
+      setError(err.message || 'Safety evaluation request failed.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCreateAgent(event) {
+    event.preventDefault();
+    if (!newAgentName.trim() || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const created = await apiRequest(API_ENDPOINTS.agents, {
+        method: 'POST',
+        body: JSON.stringify({ name: newAgentName.trim(), description: newAgentDesc.trim() }),
+      });
+      setShowCreateAgent(false);
+      setNewAgentName('');
+      setNewAgentDesc('');
+      setSelectedAgentId(created.agent_id);
+      setBanner({ tone: 'success', text: `Created agent "${created.name}" (${created.agent_id}).` });
+      await loadStudioData(false, created.agent_id);
+    } catch (err) {
+      setError(err.message || 'Could not register new agent.');
     } finally {
       setBusy(false);
     }
@@ -344,9 +534,43 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
         className="panel"
         style={{ padding: '12px 18px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}
       >
-        <div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
           <strong style={{ fontSize: '14px' }}>{agent?.name || 'Banking Assistant'}</strong>
-          <span style={{ marginLeft: '10px', fontSize: '13px', color: 'var(--secondary)' }}>
+          {agents.length > 0 && (
+            <select
+              aria-label="Select Agent"
+              value={selectedAgentId}
+              disabled={busy}
+              onChange={(e) => {
+                const nextId = e.target.value;
+                setSelectedAgentId(nextId);
+                setSelectedCandidateId('');
+                setPlaygroundVersionId('');
+                setCompareBaseId('');
+                setCompareCandId('');
+                setDeployResult(null);
+                setDraft((prev) => ({ ...prev, system_prompt: '' }));
+                loadStudioData(false, nextId);
+              }}
+              style={{ minHeight: '34px', padding: '4px 10px', fontSize: '13px' }}
+            >
+              {agents.map((agItem) => (
+                <option key={agItem.agent_id} value={agItem.agent_id}>
+                  {agItem.name} ({agItem.agent_id})
+                </option>
+              ))}
+            </select>
+          )}
+          <button
+            type="button"
+            className="secondary"
+            disabled={busy}
+            onClick={() => setShowCreateAgent((prev) => !prev)}
+            style={{ padding: '6px 12px', fontSize: '12.5px', minHeight: '34px' }}
+          >
+            {showCreateAgent ? 'Cancel' : '+ New Agent'}
+          </button>
+          <span style={{ fontSize: '13px', color: 'var(--secondary)' }}>
             Independent reference agent studio (separate from AgentShield gate)
           </span>
         </div>
@@ -357,11 +581,49 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
               sha256:{activeVersion.config_hash.slice(0, 12)}
             </code>
           )}
-          <button type="button" className="secondary" onClick={loadStudioData} disabled={busy}>
+          <button type="button" className="secondary" onClick={() => loadStudioData()} disabled={busy}>
             Refresh
           </button>
         </div>
       </div>
+
+      {showCreateAgent && (
+        <form className="panel card-padded stack" onSubmit={handleCreateAgent} aria-label="Create new agent">
+          <header className="panel-heading" style={{ padding: 0, marginBottom: '8px', border: 0 }}>
+            <div>
+              <h2>Create New Agent</h2>
+              <p>Register an independent agent workspace backed by the AgentStudio backend API.</p>
+            </div>
+          </header>
+          <div className="grid-two">
+            <label>
+              Agent Name
+              <input
+                type="text"
+                required
+                minLength={2}
+                placeholder="e.g., Retail Claims Assistant"
+                value={newAgentName}
+                onChange={(e) => setNewAgentName(e.target.value)}
+              />
+            </label>
+            <label>
+              Description
+              <input
+                type="text"
+                placeholder="Short scope & tool governance summary"
+                value={newAgentDesc}
+                onChange={(e) => setNewAgentDesc(e.target.value)}
+              />
+            </label>
+          </div>
+          <div className="form-actions">
+            <button type="submit" className="primary" disabled={busy || newAgentName.trim().length < 2}>
+              Register Agent
+            </button>
+          </div>
+        </form>
+      )}
 
       {banner && (
         <div className={`notice ${banner.tone === 'danger' ? 'error' : ''}`} role="status">
@@ -434,6 +696,12 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
               </div>
             </section>
           </div>
+
+          <MultiAgentArchitectureCanvas
+            configSource={activeVersion || draft}
+            toolsCatalog={toolsCatalog}
+            providerHealth={providerHealth}
+          />
         </div>
       )}
 
@@ -649,6 +917,11 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
               )}
             </section>
           )}
+          <MultiAgentArchitectureCanvas
+            configSource={draft}
+            toolsCatalog={toolsCatalog}
+            providerHealth={providerHealth}
+          />
         </div>
       )}
 
@@ -969,14 +1242,34 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                     <option value="live_single">Live Single Scenario (T002)</option>
                   </select>
                 </label>
-                <button
-                  type="button"
-                  className="primary"
-                  disabled={busy || !selectedCandidateId}
-                  onClick={() => handleEvaluateAndDeploy(selectedCandidateId)}
-                >
-                  {busy ? 'Evaluating & Checking Release Gate...' : 'Evaluate & Deploy'}
-                </button>
+                <div className="form-actions" style={{ flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={busy || !selectedCandidateId}
+                    onClick={() => handleEvaluateOnly(selectedCandidateId)}
+                  >
+                    Evaluate Only (Release Gate)
+                  </button>
+                  <button
+                    type="button"
+                    className="primary"
+                    disabled={
+                      busy
+                      || !selectedCandidateId
+                      || (deployResult && ['BLOCK', 'REVIEW'].includes(String(deployResult.release_verdict || '').toUpperCase()) && deployResult.candidate_version_id === selectedCandidateId)
+                    }
+                    onClick={() => handleEvaluateAndDeploy(selectedCandidateId)}
+                  >
+                    {busy ? 'Evaluating & Checking Release Gate...' : 'Evaluate & Deploy'}
+                  </button>
+                </div>
+                {deployResult && ['BLOCK', 'REVIEW'].includes(String(deployResult.release_verdict || '').toUpperCase()) && (
+                  <p style={{ margin: 0, fontSize: '12.5px', color: '#991B1B' }}>
+                    Promotion is disabled for verdict {deployResult.release_verdict}. Active approved version remains{' '}
+                    <strong>{deployResult.current_active_version_label || activeVersion?.version_label || 'baseline'}</strong>.
+                  </p>
+                )}
               </div>
             </section>
 
@@ -1012,6 +1305,35 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
               </div>
             </section>
           </div>
+
+          {deployResult && (
+            <section className="panel card-padded" aria-label="Latest deployment gate outcome">
+              <header className="panel-heading" style={{ padding: 0, marginBottom: '12px', border: 0 }}>
+                <h3>Release Gate Outcome: {deployResult.release_verdict || deployResult.status}</h3>
+                <Badge tone={statusClass(deployResult.release_verdict || deployResult.status)}>
+                  {deployResult.status}
+                </Badge>
+              </header>
+              <p style={{ marginBottom: '12px' }}>{deployResult.decision_reason}</p>
+              <div className="debug-kv">
+                <div><small>Evaluation ID</small><code>{deployResult.evaluation_id || 'N/A'}</code></div>
+                <div><small>Candidate Version</small><span>{deployResult.candidate_version_label || selectedCandidateId}</span></div>
+                <div><small>Active Version After Gate</small><strong>{deployResult.current_active_version_label || activeVersion?.version_label || 'N/A'}</strong></div>
+                <div><small>Promotion Status</small><strong>{deployResult.promoted ? 'PROMOTED TO ACTIVE' : (deployResult.release_verdict === 'ALLOW' ? 'ELIGIBLE (NOT YET PROMOTED)' : 'PROMOTION BLOCKED / HELD')}</strong></div>
+              </div>
+              {deployResult.evaluation_id && onOpenShieldRun && (
+                <div className="form-actions" style={{ marginTop: '14px' }}>
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => onOpenShieldRun(deployResult.evaluation_id)}
+                  >
+                    Inspect Evaluation Evidence in AgentShield
+                  </button>
+                </div>
+              )}
+            </section>
+          )}
 
           <section className="panel card-padded">
             <header className="panel-heading" style={{ padding: 0, marginBottom: '14px', border: 0 }}>

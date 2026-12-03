@@ -59,17 +59,86 @@ export function PoliciesView() {
 
 export function ReleaseAuditView({ runs }) {
   const [auditLogs, setAuditLogs] = useState([]);
+  const [deploymentRequests, setDeploymentRequests] = useState([]);
+  const [activeDeployment, setActiveDeployment] = useState(null);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    apiRequest(API_ENDPOINTS.deploymentAuditLogs)
-      .then((d) => setAuditLogs(Array.isArray(d) ? d : []))
+    Promise.all([
+      apiRequest(API_ENDPOINTS.deploymentAuditLogs),
+      apiRequest(API_ENDPOINTS.deploymentRequests).catch(() => []),
+      apiRequest(API_ENDPOINTS.deployments).catch(() => []),
+    ])
+      .then(([logs, reqs, deps]) => {
+        setAuditLogs(Array.isArray(logs) ? logs : []);
+        setDeploymentRequests(Array.isArray(reqs) ? reqs : []);
+        setActiveDeployment(Array.isArray(deps) && deps.length ? deps[0] : null);
+      })
       .catch((err) => setError(err.message || 'Could not load release audit logs.'));
   }, []);
 
   return (
     <div className="stack">
       {error && <div className="notice error">{error}</div>}
+      <section className="panel card-padded" aria-label="Release Governance Status">
+        <header className="panel-heading" style={{ padding: 0, marginBottom: '12px', border: 0 }}>
+          <div>
+            <h2>Release Governance &amp; Deployment Authorization</h2>
+            <p>Active deployment pointer and server-enforced ALLOW / BLOCK / REVIEW authorization outcomes.</p>
+          </div>
+          <Badge tone="success">
+            Active: {activeDeployment?.active_version_label || activeDeployment?.active_version_id || 'v1.0.0'}
+          </Badge>
+        </header>
+        {deploymentRequests.length === 0 ? (
+          <EmptyState title="No deployment authorization requests recorded yet">
+            Submit a candidate version from AgentStudio Deployments to inspect ALLOW, BLOCK, or REVIEW decisions.
+          </EmptyState>
+        ) : (
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Request ID</th>
+                  <th>Candidate Version</th>
+                  <th>Evaluation ID</th>
+                  <th>Verdict</th>
+                  <th>Promotion Status</th>
+                  <th>Active After Gate</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {deploymentRequests.map((r) => {
+                  const verdict = String(r.release_verdict || 'REVIEW').toUpperCase();
+                  const canPromote = verdict === 'ALLOW' && !r.promoted;
+                  return (
+                    <tr key={r.request_id}>
+                      <td><code>{r.request_id}</code></td>
+                      <td><strong>{r.candidate_version_label || r.candidate_version_id}</strong></td>
+                      <td><code>{r.evaluation_id || 'N/A'}</code></td>
+                      <td><Badge tone={statusClass(verdict)}>{verdict}</Badge></td>
+                      <td><Badge tone={statusClass(r.status)}>{r.promoted ? 'PROMOTED' : (verdict === 'ALLOW' ? 'ELIGIBLE' : r.status)}</Badge></td>
+                      <td>{r.current_active_version_label || r.current_active_version_id}</td>
+                      <td>
+                        <button
+                          type="button"
+                          className="secondary"
+                          disabled={!canPromote}
+                          title={canPromote ? 'Eligible under backend authorization' : 'Promotion disabled unless verdict is ALLOW and backend authorizes'}
+                          style={{ padding: '4px 10px', fontSize: '12px', minHeight: '30px' }}
+                        >
+                          {r.promoted ? 'Promoted' : (canPromote ? 'Eligible (ALLOW)' : 'Promotion Disabled')}
+                        </button>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
       <section className="panel card-padded">
         <header className="panel-heading" style={{ padding: 0, marginBottom: '12px', border: 0 }}>
           <div>

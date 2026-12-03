@@ -472,6 +472,9 @@ export default function App({ initialView, initialUser }) {
         if (pendingRoute.startsWith('/studio')) {
           setWorkspace('studio');
           setWorkspaceView(pendingRoute.replace(/^\/studio\/?/, '').split('/')[0] || 'overview');
+        } else if (pendingRoute.startsWith('/novabank')) {
+          setWorkspace('novabank');
+          setWorkspaceView(pendingRoute.replace(/^\/novabank\/?/, '').split('/')[0] || 'chat');
         } else {
           setWorkspace('shield');
           setWorkspaceView(pendingRoute.replace(/^\/app\/?/, '').split('/')[0] || 'evaluations');

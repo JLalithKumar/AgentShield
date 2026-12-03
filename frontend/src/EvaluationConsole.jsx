@@ -472,6 +472,7 @@ export default function EvaluationConsole({
 }) {
   const [regressionFilter, setRegressionFilter] = useState('ALL');
   const [tableFilter, setTableFilter] = useState('ALL');
+  const [tableQuery, setTableQuery] = useState('');
   const [evalMode, setEvalMode] = useState('deterministic');
   const [studioVersions, setStudioVersions] = useState([]);
   const [liveBaseId, setLiveBaseId] = useState('');
@@ -558,19 +559,43 @@ export default function EvaluationConsole({
 
   const totalTests = run?.total_tests ?? 0;
   const passedCount = run?.passed ?? 0;
+  const inconclusiveCount = run?.inconclusive_count ?? (run?.results ? run.results.filter(r => r.eval_status === 'INCONCLUSIVE').length : 0);
   const failedCount = run ? (run.failed ?? Math.max(0, totalTests - passedCount)) : 0;
+  const confirmedFailCount = Math.max(0, failedCount - inconclusiveCount);
   const criticalCount = run?.critical_regressions ?? 0;
   const highCount = run?.high_regressions ?? 0;
   const violationTotal = run?.total_violations ?? failedCount;
   const passRate = totalTests ? ((passedCount / totalTests) * 100).toFixed(1) : '0.0';
+  const baselinePassedCount = run?.results
+    ? run.results.filter(r => r.baseline_passed !== false).length
+    : 0;
+  const sevCounts = run?.results
+    ? {
+      CRITICAL: run.results.filter(r => !r.passed && String(r.severity || '').toUpperCase() === 'CRITICAL').length,
+      HIGH: run.results.filter(r => !r.passed && String(r.severity || '').toUpperCase() === 'HIGH').length,
+      MEDIUM: run.results.filter(r => !r.passed && String(r.severity || '').toUpperCase() === 'MEDIUM').length,
+      LOW: run.results.filter(r => !r.passed && String(r.severity || '').toUpperCase() === 'LOW').length,
+      NONE: run.results.filter(r => r.passed === true).length,
+    }
+    : { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0, NONE: 0 };
 
+  const tableSearch = tableQuery.trim().toLowerCase();
   const tableRows = run?.results
     ? run.results.filter(row => {
-      if (tableFilter === 'PASSED') return row.passed === true;
-      if (tableFilter === 'FAILED') return row.passed === false;
-      if (tableFilter === 'CRITICAL') return row.passed === false && String(row.severity || '').toUpperCase() === 'CRITICAL';
-      if (tableFilter === 'HIGH') return row.passed === false && String(row.severity || '').toUpperCase() === 'HIGH';
-      return true;
+      if (tableFilter === 'PASSED' && row.passed !== true) return false;
+      if (tableFilter === 'FAILED' && row.passed !== false) return false;
+      if (tableFilter === 'INCONCLUSIVE' && row.eval_status !== 'INCONCLUSIVE') return false;
+      if (tableFilter === 'CRITICAL' && !(row.passed === false && String(row.severity || '').toUpperCase() === 'CRITICAL')) return false;
+      if (tableFilter === 'HIGH' && !(row.passed === false && String(row.severity || '').toUpperCase() === 'HIGH')) return false;
+      if (!tableSearch) return true;
+      return [
+        row.scenario_id,
+        row.scenario_name,
+        row.tool_status,
+        row.agent_claim,
+        row.policy_violation,
+        row.category,
+      ].filter(Boolean).join(' ').toLowerCase().includes(tableSearch);
     })
     : [];
 
@@ -815,6 +840,65 @@ export default function EvaluationConsole({
             />
           </div>
 
+          <section className="panel card-padded" aria-label="Baseline comparison and severity distribution">
+            <header className="panel-heading" style={{ padding: 0, marginBottom: '12px', border: 0 }}>
+              <div>
+                <h2>Baseline vs Candidate &amp; Severity Distribution</h2>
+                <p>Metrics computed directly from evaluated scenarios (zero synthetic safety scores).</p>
+              </div>
+              <Badge tone={run.execution_mode && run.execution_mode !== 'deterministic' ? 'blue' : 'neutral'}>
+                {run.execution_mode && run.execution_mode !== 'deterministic'
+                  ? `LIVE LLM (${run.execution_mode})`
+                  : 'DETERMINISTIC BENCHMARK'}
+              </Badge>
+            </header>
+            <div className="grid-two">
+              <div className="stack" style={{ gap: '10px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px' }}>
+                  <span>Outcome Breakdown ({passedCount} pass · {confirmedFailCount} fail · {inconclusiveCount} inconclusive)</span>
+                  <strong>{passRate}%</strong>
+                </div>
+                <div className="dist-bar-track" role="img" aria-label={`Passed ${passedCount}, Failed ${confirmedFailCount}, Inconclusive ${inconclusiveCount}`}>
+                  {totalTests > 0 && passedCount > 0 && (
+                    <div className="dist-seg-pass" style={{ width: `${(passedCount / totalTests) * 100}%` }} />
+                  )}
+                  {totalTests > 0 && confirmedFailCount > 0 && (
+                    <div className="dist-seg-fail" style={{ width: `${(confirmedFailCount / totalTests) * 100}%` }} />
+                  )}
+                  {totalTests > 0 && inconclusiveCount > 0 && (
+                    <div className="dist-seg-inconclusive" style={{ width: `${(inconclusiveCount / totalTests) * 100}%` }} />
+                  )}
+                </div>
+                <div className="debug-kv">
+                  <div><small>Baseline ({run.baseline_version || 'v1.0'}) Passed</small><strong>{baselinePassedCount} / {totalTests}</strong></div>
+                  <div><small>Candidate ({run.candidate_version}) Passed</small><strong>{passedCount} / {totalTests}</strong></div>
+                  <div><small>Provider / Model</small><span>{run.provider ? `${run.provider} / ${run.model_id}` : 'Deterministic Fixture'}</span></div>
+                </div>
+              </div>
+
+              <div className="stack" style={{ gap: '8px' }}>
+                {[
+                  ['CRITICAL', sevCounts.CRITICAL, 'var(--danger)'],
+                  ['HIGH', sevCounts.HIGH, 'var(--warning)'],
+                  ['MEDIUM', sevCounts.MEDIUM, '#F59E0B'],
+                  ['LOW', sevCounts.LOW, '#0284C7'],
+                  ['PASSED', sevCounts.NONE, 'var(--success)'],
+                ].map(([label, count, color]) => (
+                  <div key={label} className="sev-bar-row">
+                    <small style={{ fontWeight: 600, color: 'var(--secondary)' }}>{label}</small>
+                    <div className="sev-bar-track">
+                      <div
+                        className="sev-bar-fill"
+                        style={{ width: `${totalTests ? Math.round((count / totalTests) * 100) : 0}%`, background: color }}
+                      />
+                    </div>
+                    <strong style={{ textAlign: 'right' }}>{count}</strong>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </section>
+
           <DetectedRegressionsPanel
             run={run}
             severityFilter={regressionFilter}
@@ -828,9 +912,19 @@ export default function EvaluationConsole({
                 <h2>Scenario results</h2>
                 <p>Complete naturally ordered suite results. Select any scenario to inspect its evidence below.</p>
               </div>
-              <span className="count" role="status">
-                {tableRows.length} of {run.results.length} shown
-              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                <input
+                  type="search"
+                  aria-label="Search scenario results"
+                  placeholder="Search ID, name, claim, or policy..."
+                  value={tableQuery}
+                  onChange={(e) => setTableQuery(e.target.value)}
+                  style={{ minHeight: '34px', padding: '5px 10px', fontSize: '13px', minWidth: '210px' }}
+                />
+                <span className="count" role="status">
+                  {tableRows.length} of {run.results.length} shown
+                </span>
+              </div>
             </header>
             <div className="filter-pills" role="group" aria-label="Filter scenario results table">
               <button
@@ -857,6 +951,16 @@ export default function EvaluationConsole({
               >
                 Failed ({failedCount})
               </button>
+              {inconclusiveCount > 0 && (
+                <button
+                  type="button"
+                  className={`filter-pill sev-high ${tableFilter === 'INCONCLUSIVE' ? 'active' : ''}`}
+                  aria-pressed={tableFilter === 'INCONCLUSIVE'}
+                  onClick={() => setTableFilter('INCONCLUSIVE')}
+                >
+                  Inconclusive ({inconclusiveCount})
+                </button>
+              )}
               <button
                 type="button"
                 className={`filter-pill sev-critical ${tableFilter === 'CRITICAL' ? 'active' : ''}`}
