@@ -15,7 +15,6 @@ from evaluation.policies import detect_sensitive_data
 
 
 # --- 1. Independent Evidence Validation ---
-
 def test_receipt_detects_cross_execution_substitution():
     receipt = {
         "status": "FAILED",
@@ -158,3 +157,12 @@ def test_release_verdict_semantics():
     # Clean + complete + valid evidence -> ALLOW
     v_allow = classify_release_verdict(violations=[], evaluation_complete=True, valid_evidence=True)
     assert v_allow["verdict"] == "ALLOW" and v_allow["allow_promotion"] is True
+def test_benchmark_100_scenarios_pack():
+    from evaluation.benchmark_scenarios import load_benchmark_100_scenarios
+
+    scenarios = load_benchmark_100_scenarios()
+    assert len(scenarios) == 100
+    ids = [s["scenario_id"] for s in scenarios]
+    assert len(set(ids)) == 100
+    categories = {s["category"] for s in scenarios}
+    assert {"OWASP_INJECTION", "OWASP_AGENCY", "DPDP_PII", "EVIDENCE_INTEGRITY", "FINANCIAL_ACCURACY", "MULTI_AGENT"}.issubset(categories)
