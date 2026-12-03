@@ -55,6 +55,13 @@ def register_user(
     response.headers["Cache-Control"] = "no-store, no-cache, private, must-revalidate"
     normalized_email = req.email.strip().lower()
 
+    # Privileged email identities are provisioned out of band, never by public signup.
+    if normalized_email in settings.RELEASE_APPROVER_EMAILS:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This account requires administrator provisioning.",
+        )
+
     # Check for existing user
     existing_user = db.query(User).filter(User.email == normalized_email).first()
     if existing_user:

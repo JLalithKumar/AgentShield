@@ -61,10 +61,18 @@ class Settings:
                 base.append(h)
         return base
 
-    # Evaluation Orchestration
+    # Evaluation Orchestration & Release Governance
     EVALUATION_MAX_CONCURRENCY: int = int(os.getenv("EVALUATION_MAX_CONCURRENCY", "2"))
     EVALUATION_JOB_TIMEOUT_SECONDS: int = int(os.getenv("EVALUATION_JOB_TIMEOUT_SECONDS", "300"))
     AGENT_DEFAULT_ENVIRONMENT: str = os.getenv("AGENT_DEFAULT_ENVIRONMENT", "sandbox")
+    APPROVAL_MAX_AGE_SECONDS: int = int(os.getenv("AGENTSHIELD_APPROVAL_MAX_AGE_SECONDS", "86400"))
+    # Protected system agents unconditionally enforce approver authorization; legacy flag cannot disable it.
+    REQUIRE_SYSTEM_APPROVER: bool = True
+
+    @property
+    def RELEASE_APPROVER_EMAILS(self) -> List[str]:
+        raw = os.getenv("AGENTSHIELD_RELEASE_APPROVERS", "")
+        return [item.strip().lower() for item in raw.split(",") if item.strip()]
 
     # Authentication & Session Security
     SESSION_COOKIE_NAME: str = "agentshield_session"

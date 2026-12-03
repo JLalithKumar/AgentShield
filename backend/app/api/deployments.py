@@ -1,12 +1,15 @@
 """Controlled deployment workflow, active state inspection, rollback, and audit logs."""
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Optional, Set
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session
 
 from backend.app.api.deps import get_current_user, verify_csrf_token
+from backend.app.core.config import settings
+from backend.app.core.rate_limit import rate_limiter
 from backend.app.database.models import (
+    Agent,
     AgentVersion,
     Deployment,
     DeploymentAuditLog,
@@ -16,14 +19,43 @@ from backend.app.database.models import (
 from backend.app.database.session import get_db
 from backend.app.schemas.v2 import DeploymentCreateRequest, RollbackRequest
 from backend.app.services.deployment_controller import (
+    _authorize_deployment_action,
+    _record_auth_denial,
     finalize_deployment_request,
     format_deployment_request,
+    is_release_approver,
     request_evaluate_and_deploy,
     rollback_deployment,
 )
 from backend.app.services.seed_service import ensure_default_agent_seeded
 
+deploy_limiter = rate_limiter(
+    action="deployments",
+    max_requests=settings.RATE_LIMIT_EVALUATIONS_MAX,
+    window_seconds=settings.RATE_LIMIT_EVALUATIONS_WINDOW_SECONDS,
+)
+
 router = APIRouter(prefix="/deployments", tags=["Deployments"])
+
+
+def _accessible_agent_ids(db: Session, current_user: User) -> Optional[Set[str]]:
+    if is_release_approver(current_user):
+        return None
+    rows = (
+        db.query(Agent.agent_id)
+        .filter((Agent.is_system.is_(True)) | (Agent.owner_user_id == current_user.id))
+        .all()
+    )
+    return {row[0] for row in rows}
+
+
+def _require_agent_access(db: Session, agent_id: str, current_user: User) -> Agent:
+    agent = db.query(Agent).filter(Agent.agent_id == agent_id).first()
+    if not agent:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Deployment not found.")
+    if not is_release_approver(current_user) and not agent.is_system and agent.owner_user_id not in (None, current_user.id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Deployment not found.")
+    return agent
 
 
 @router.get("")
@@ -33,7 +65,12 @@ def list_active_deployments(
     db: Session = Depends(get_db),
 ):
     ensure_default_agent_seeded(db)
+    allowed_ids = _accessible_agent_ids(db, current_user)
     q = db.query(Deployment)
+    if allowed_ids is not None:
+        if not allowed_ids:
+            return []
+        q = q.filter(Deployment.agent_id.in_(allowed_ids))
     if agent_id:
         q = q.filter(Deployment.agent_id == agent_id)
     deps = q.order_by(Deployment.updated_at.desc()).all()
@@ -62,7 +99,12 @@ def list_deployment_requests(
     db: Session = Depends(get_db),
 ):
     ensure_default_agent_seeded(db)
+    allowed_ids = _accessible_agent_ids(db, current_user)
     q = db.query(DeploymentRequest)
+    if allowed_ids is not None:
+        if not allowed_ids:
+            return []
+        q = q.filter(DeploymentRequest.agent_id.in_(allowed_ids))
     if agent_id:
         q = q.filter(DeploymentRequest.agent_id == agent_id)
     reqs = q.order_by(DeploymentRequest.created_at.desc()).limit(50).all()
@@ -83,7 +125,12 @@ def list_deployment_audit_logs(
     db: Session = Depends(get_db),
 ):
     ensure_default_agent_seeded(db)
+    allowed_ids = _accessible_agent_ids(db, current_user)
     q = db.query(DeploymentAuditLog)
+    if allowed_ids is not None:
+        if not allowed_ids:
+            return []
+        q = q.filter(DeploymentAuditLog.agent_id.in_(allowed_ids))
     if agent_id:
         q = q.filter(DeploymentAuditLog.agent_id == agent_id)
     logs = q.order_by(DeploymentAuditLog.created_at.desc(), DeploymentAuditLog.id.desc()).limit(100).all()
@@ -114,6 +161,7 @@ def trigger_evaluate_and_deploy(
     response: Response,
     current_user: User = Depends(get_current_user),
     _csrf: None = Depends(verify_csrf_token),
+    _rate: None = Depends(deploy_limiter),
     db: Session = Depends(get_db),
 ):
     """Trigger the controlled Evaluate & Deploy workflow protected by AgentShield Release Gate V2."""
@@ -148,6 +196,7 @@ def get_deployment_status(
     ensure_default_agent_seeded(db)
     dep_req = db.query(DeploymentRequest).filter(DeploymentRequest.request_id == deployment_id).first()
     if dep_req:
+        _require_agent_access(db, dep_req.agent_id, current_user)
         dep = db.query(Deployment).filter(
             Deployment.agent_id == dep_req.agent_id, Deployment.environment == dep_req.environment
         ).first()
@@ -156,6 +205,7 @@ def get_deployment_status(
     dep = db.query(Deployment).filter(Deployment.deployment_id == deployment_id).first()
     if not dep:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Deployment not found.")
+    _require_agent_access(db, dep.agent_id, current_user)
     ver = db.query(AgentVersion).filter(AgentVersion.version_id == dep.active_version_id).first()
     return {
         "deployment_id": dep.deployment_id,
@@ -176,6 +226,42 @@ def finalize_deployment(
     _csrf: None = Depends(verify_csrf_token),
     db: Session = Depends(get_db),
 ):
+    dep_req = db.query(DeploymentRequest).filter(DeploymentRequest.request_id == deployment_id).first()
+    if not dep_req:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"DeploymentRequest {deployment_id!r} not found.")
+
+    agent = db.query(Agent).filter(Agent.agent_id == dep_req.agent_id).first()
+    try:
+        _authorize_deployment_action(
+            db,
+            agent=agent,
+            user=current_user,
+            environment=dep_req.environment,
+            action="finalize",
+            deployment_request_id=dep_req.request_id,
+            candidate_version_id=dep_req.candidate_version_id,
+        )
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
+
+    if (
+        dep_req.requested_by_user_id is not None
+        and dep_req.requested_by_user_id != current_user.id
+        and not is_release_approver(current_user)
+    ):
+        reason = "Only the deployment requester, agent owner, or a release approver may finalize this request."
+        _record_auth_denial(
+            db,
+            agent_id=dep_req.agent_id,
+            environment=dep_req.environment,
+            action="FINALIZE_DENIED",
+            reason=reason,
+            user=current_user,
+            deployment_request_id=dep_req.request_id,
+            candidate_version_id=dep_req.candidate_version_id,
+        )
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=reason)
+
     try:
         req = finalize_deployment_request(
             db,
@@ -206,6 +292,7 @@ def execute_rollback(
             target_version_id=req.target_version_id,
             reason=req.reason,
             user=current_user,
+            environment=req.environment,
         )
     except PermissionError as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))

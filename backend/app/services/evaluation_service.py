@@ -28,6 +28,7 @@ from backend.app.runner.test_runner import run_evaluation as run_deterministic_b
 from backend.app.services.hashing import compute_version_hash_from_model
 from backend.app.services.runtime_service import execute_agent_version
 from backend.app.services.trusted_evidence_service import load_verified_execution_receipts
+from backend.app.services.evaluation_binding import sign_evaluation_binding
 from release_gate.decision import decide_release_v2
 
 logger = logging.getLogger(__name__)
@@ -258,7 +259,20 @@ def start_live_evaluation(
     }
 
     if async_mode:
-        _ACTIVE_EXECUTOR.submit(_execute_live_job_worker, **worker_kwargs)
+        future = _ACTIVE_EXECUTOR.submit(_execute_live_job_worker, **worker_kwargs)
+
+        def _log_background_failure(completed_future):
+            if completed_future.cancelled():
+                return
+            exc = completed_future.exception()
+            if exc is not None:
+                logger.error(
+                    "Background evaluation %s failed outside normal job handling",
+                    run_id,
+                    exc_info=(type(exc), exc, exc.__traceback__),
+                )
+
+        future.add_done_callback(_log_background_failure)
         return {
             "evaluation_id": run_id,
             "run_id": run_id,
@@ -491,6 +505,8 @@ def _execute_single_scenario(
         "evidence_freshness": "UNVERIFIED",
     }
     c_eval["baseline_receipt_verification"] = b_eval["receipt_verification"]
+    c_eval["baseline_execution_id"] = b_exec["execution_id"]
+    c_eval["baseline_correlation_id"] = b_exec["correlation_id"]
     c_eval["execution_id"] = c_exec["execution_id"]
     c_eval["correlation_id"] = c_exec["correlation_id"]
     c_eval["duration_ms"] = c_exec["duration_ms"]
@@ -630,6 +646,15 @@ def _execute_live_job_worker(
     )
 
     gate_summary = {
+        "evidence_verified": (
+            completed_count == total_tests and total_tests > 0
+            and all(
+                (r.get("receipt_verification") or {}).get("verified") is True
+                and (r.get("baseline_receipt_verification") or {}).get("verified") is True
+                for r in compared
+            )
+        ),
+        "evaluated_scenario_ids": [r["scenario_id"] for r in compared],
         "total_tests": total_tests,
         "passed": passed_count,
         "failed": failed_count,
@@ -741,6 +766,12 @@ def _execute_live_job_worker(
                             "baseline_status": row.get("baseline_status"),
                             "receipt_verification": row.get("receipt_verification"),
                             "baseline_receipt_verification": row.get("baseline_receipt_verification"),
+                            "baseline_execution_id": row.get("baseline_execution_id"),
+                            "baseline_correlation_id": row.get("baseline_correlation_id"),
+                            "evaluation_binding": sign_evaluation_binding(
+                                run_row, db_res, row.get("baseline_execution_id"),
+                                row.get("baseline_correlation_id"),
+                            ),
                             "violations": row.get("violations") or [],
                             "claims": row.get("claims") or [],
                         }),

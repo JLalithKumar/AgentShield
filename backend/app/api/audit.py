@@ -1,8 +1,9 @@
-"""Downloadable Release Assurance Report endpoints (JSON & PDF)."""
+"""Downloadable Release Assurance Report endpoints (JSON & PDF) and integrity verification."""
 from __future__ import annotations
 
 import json
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from typing import Any, Dict
+from fastapi import APIRouter, Body, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 
 from backend.app.api.deps import get_current_user
@@ -15,14 +16,19 @@ from backend.app.database.models import (
 )
 from backend.app.database.session import get_db
 from backend.app.runner.loader import sort_scenarios
-from release_gate.audit import generate_assurance_report, render_assurance_pdf
+from backend.app.services.deployment_controller import is_release_approver
+from release_gate.audit import (
+    generate_assurance_report,
+    render_assurance_pdf,
+    verify_assurance_report,
+)
 
 router = APIRouter(prefix="/audit", tags=["Release Assurance Reports"])
 
 
 def _build_report_for_run(evaluation_id: str, current_user: User, db: Session) -> dict:
     run = db.query(EvaluationRun).filter(EvaluationRun.run_id == evaluation_id).first()
-    if not run or (run.user_id is not None and run.user_id != current_user.id):
+    if not run or (run.user_id != current_user.id and not is_release_approver(current_user)):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Evaluation {evaluation_id} not found.")
 
     dep_req = (
@@ -37,9 +43,10 @@ def _build_report_for_run(evaluation_id: str, current_user: User, db: Session) -
         .order_by(DeploymentAuditLog.created_at.desc())
         .first()
     )
+    target_env = dep_req.environment if dep_req else "sandbox"
     dep = (
         db.query(Deployment)
-        .filter(Deployment.agent_id == (run.agent_id or "banking-assistant"), Deployment.environment == "sandbox")
+        .filter(Deployment.agent_id == (run.agent_id or "banking-assistant"), Deployment.environment == target_env)
         .first()
     )
 
@@ -65,7 +72,11 @@ def _build_report_for_run(evaluation_id: str, current_user: User, db: Session) -
             "policy_violation": r.policy_violation,
         })
 
-    failed_count = max(0, (run.total_tests or 0) - (run.passed or 0))
+    if (run.execution_mode or "deterministic").lower() == "deterministic":
+        failed_count = max(0, (run.total_tests or 0) - (run.passed or 0))
+    else:
+        completed_or_total = run.completed_scenarios if run.completed_scenarios is not None else (run.total_tests or 0)
+        failed_count = max(0, completed_or_total - (run.passed or 0))
     regressed = [r for r in ordered if r.is_new_regression]
     run_dict = {
         "run_id": run.run_id,
@@ -131,3 +142,12 @@ def download_assurance_report_pdf(
             "Content-Disposition": f'attachment; filename="agentshield-assurance-{evaluation_id}.pdf"',
         },
     )
+
+
+@router.post("/verify")
+def verify_assurance_report_payload(
+    report: Dict[str, Any] = Body(...),
+    current_user: User = Depends(get_current_user),
+):
+    """Verify the canonical SHA-256 report_integrity_hash of an exported Release Assurance Report."""
+    return verify_assurance_report(report)

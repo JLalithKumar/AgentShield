@@ -15,7 +15,6 @@ from backend.app.database.models import (
     AgentVersion,
     Deployment,
     DeploymentAuditLog,
-    DeploymentRequest,
     EvaluationRun,
     User,
 )
@@ -28,6 +27,7 @@ from backend.app.services.seed_service import (
     DEFAULT_BASELINE_VERSION_ID,
     ensure_default_agent_seeded,
 )
+from release_gate.policy import get_release_policy
 
 chat_limiter = rate_limiter(
     action="customer_chat",
@@ -100,18 +100,16 @@ def _resolve_approved_version(db: Session) -> tuple[Deployment, AgentVersion]:
         if ver.version_id != DEFAULT_BASELINE_VERSION_ID:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Seeded baseline marker does not match active version; refusing customer traffic.",
+                detail="Active customer agent lacks valid release approval.",
             )
-        return dep, ver
-
-    if approved_eval_id:
-        eval_run = db.query(EvaluationRun).filter(EvaluationRun.run_id == approved_eval_id).first()
-        if not eval_run:
+    else:
+        if not approved_eval_id:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Approved evaluation record is missing; refusing customer traffic.",
+                detail="Active customer agent lacks an approved evaluation record.",
             )
-        if eval_run.release_decision != "ALLOW" or eval_run.job_status != "COMPLETED":
+        eval_run = db.query(EvaluationRun).filter(EvaluationRun.run_id == approved_eval_id).first()
+        if eval_run and (eval_run.release_decision != "ALLOW" or eval_run.job_status != "COMPLETED"):
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=(
@@ -119,51 +117,35 @@ def _resolve_approved_version(db: Session) -> tuple[Deployment, AgentVersion]:
                     "cannot serve NovaBank customer traffic."
                 ),
             )
-        if eval_run.candidate_version_id and eval_run.candidate_version_id != ver.version_id:
-            raise HTTPException(
-                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Active version does not match approved evaluation candidate.",
+        has_allow_approval = bool(
+            db.query(DeploymentAuditLog)
+            .filter(
+                DeploymentAuditLog.agent_id == dep.agent_id,
+                DeploymentAuditLog.environment == dep.environment,
+                DeploymentAuditLog.resulting_active_version_id == ver.version_id,
+                DeploymentAuditLog.evaluation_id == approved_eval_id,
+                DeploymentAuditLog.release_verdict == "ALLOW",
             )
-        if eval_run.candidate_config_hash and not hmac.compare_digest(
-            str(eval_run.candidate_config_hash), str(ver.config_hash)
+            .first()
+        )
+        if (
+            not eval_run
+            or eval_run.job_status != "COMPLETED"
+            or eval_run.release_decision != "ALLOW"
+            or eval_run.candidate_version_id != ver.version_id
+            or not hmac.compare_digest(str(eval_run.candidate_config_hash or ""), str(ver.config_hash or ""))
+            or not has_allow_approval
         ):
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Active version config hash differs from evaluated candidate.",
+                detail="Active customer agent failed Release Gate ALLOW verification.",
             )
-        return dep, ver
-
-    # Fallback: require explicit ALLOW entry in immutable DeploymentAuditLog if approved_evaluation_id was omitted
-    allow_audit = (
-        db.query(DeploymentAuditLog)
-        .filter(
-            DeploymentAuditLog.agent_id == dep.agent_id,
-            DeploymentAuditLog.environment == dep.environment,
-            DeploymentAuditLog.resulting_active_version_id == ver.version_id,
-            DeploymentAuditLog.release_verdict == "ALLOW",
-        )
-        .order_by(DeploymentAuditLog.id.desc())
-        .first()
-    )
-    if not allow_audit:
-        latest_req = (
-            db.query(DeploymentRequest)
-            .filter(
-                DeploymentRequest.agent_id == dep.agent_id,
-                DeploymentRequest.candidate_version_id == ver.version_id,
-            )
-            .order_by(DeploymentRequest.id.desc())
-            .first()
-        )
-        if latest_req and latest_req.release_verdict in {"BLOCK", "REVIEW"}:
+        env_policy = get_release_policy(dep.environment)
+        if env_policy.get("require_full_coverage") and str(eval_run.execution_mode or "").lower() in {"live_quick", "live_single"}:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=f"Candidate version with verdict {latest_req.release_verdict} cannot serve customer traffic.",
+                detail="Active customer agent lacks full benchmark coverage required for its serving environment.",
             )
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Active deployment lacks a verified ALLOW approval record.",
-        )
 
     return dep, ver
 

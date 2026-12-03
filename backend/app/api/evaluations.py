@@ -12,6 +12,7 @@ from backend.app.runner.test_runner import run_evaluation
 from backend.app.integrations.release_gate import decide_release
 from backend.app.database.session import get_db
 from backend.app.database.models import (
+    Agent,
     AgentVersion,
     Deployment,
     EvaluationRun,
@@ -20,6 +21,7 @@ from backend.app.database.models import (
 from backend.app.api.deps import get_current_user, verify_csrf_token
 from backend.app.core.rate_limit import rate_limiter
 from backend.app.core.config import settings
+from backend.app.services.deployment_controller import is_release_approver
 from backend.app.services.evaluation_service import (
     cancel_evaluation_job,
     start_live_evaluation,
@@ -96,6 +98,15 @@ def trigger_evaluation(
             detail="Specified baseline or candidate version was not found.",
         )
 
+    approver = is_release_approver(current_user)
+    for ver_obj in (baseline_v, candidate_v):
+        ag = db.query(Agent).filter(Agent.agent_id == ver_obj.agent_id).first()
+        if not ag or (not approver and not ag.is_system and ag.owner_user_id not in (None, current_user.id)):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Specified baseline or candidate version was not found.",
+            )
+
     try:
         return start_live_evaluation(
             db=db,
@@ -152,7 +163,15 @@ def list_evaluations(
             "completed_scenarios": r.completed_scenarios if r.completed_scenarios is not None else r.total_tests,
             "total_tests": r.total_tests,
             "passed": r.passed,
-            "failed": max(0, (r.total_tests or 0) - (r.passed or 0)),
+            "failed": max(
+                0,
+                (
+                    (r.total_tests or 0)
+                    if (r.execution_mode or "deterministic").lower() == "deterministic"
+                    else (r.completed_scenarios if r.completed_scenarios is not None else (r.total_tests or 0))
+                )
+                - (r.passed or 0),
+            ),
             "inconclusive_count": r.inconclusive_count or 0,
             "critical_regressions": r.critical_regressions,
             "high_regressions": r.high_regressions or sum(
@@ -257,9 +276,13 @@ def _serialize_evaluation_run(run: EvaluationRun) -> Dict[str, Any]:
             "token_usage": _safe_json(r.token_usage_json) or None,
         })
 
-    failed = max(0, (run.total_tests or 0) - (run.passed or 0))
-    total_violations = sum(violation_counts.values())
     exec_mode = run.execution_mode or "deterministic"
+    if exec_mode.lower() == "deterministic":
+        failed = max(0, (run.total_tests or 0) - (run.passed or 0))
+    else:
+        completed_or_total = run.completed_scenarios if run.completed_scenarios is not None else (run.total_tests or 0)
+        failed = max(0, completed_or_total - (run.passed or 0))
+    total_violations = sum(violation_counts.values())
     job_status = run.job_status or "COMPLETED"
     complete = job_status == "COMPLETED" and len(results) == run.total_tests and run.total_tests > 0
 

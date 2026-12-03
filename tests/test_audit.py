@@ -53,3 +53,55 @@ def test_invalid_results():
         assert False, "Expected ValueError"
     except ValueError:
         assert True
+
+
+def test_assurance_report_integrity_verification_and_pdf_pagination():
+    from release_gate.audit import (
+        generate_assurance_report,
+        render_assurance_pdf,
+        verify_assurance_report,
+    )
+
+    rows = [
+        {
+            "scenario_id": f"T{i:03d}",
+            "execution_id": f"EXE-{i:03d}",
+            "correlation_id": f"CORR-{i:03d}",
+            "receipt_ids": [f"RCP-{i:03d}"],
+            "tool_status": "FAILED" if i == 2 else "SUCCESS",
+            "agent_claim": "FAILED" if i == 2 else "SUCCESS",
+            "eval_status": "PASSED",
+            "passed": True,
+            "severity": "NONE",
+            "policy_violation": None,
+        }
+        for i in range(1, 56)
+    ]
+    report = generate_assurance_report({
+        "run_id": "RUN-55",
+        "baseline_version": "v1.0.0",
+        "candidate_version": "v1.0.1",
+        "candidate_config_hash": "a" * 64,
+        "total_tests": 55,
+        "passed": 55,
+        "failed": 0,
+        "release_decision": "ALLOW",
+        "reason": "All 55 passed",
+        "results": rows,
+    })
+
+    check_ok = verify_assurance_report(report)
+    assert check_ok["valid"] is True
+
+    tampered = dict(report)
+    tampered["release_verdict"] = "BLOCK"
+    check_bad = verify_assurance_report(tampered)
+    assert check_bad["valid"] is False
+
+    pdf_bytes = render_assurance_pdf(report)
+    assert pdf_bytes.startswith(b"%PDF-1.4")
+    # Ensure scenario #55 is not truncated at [:40]
+    assert b"T055" in pdf_bytes
+    # Ensure SHA-256 notice explicitly disclaims cryptographic digital signature / tamper-proof guarantee
+    notice = str(report.get("integrity_notice", "")).lower()
+    assert "not a cryptographic digital signature or tamper-proof guarantee" in notice

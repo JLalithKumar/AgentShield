@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agentshield-config
+  namespace: agentshield
+data:
+  LLM_DEFAULT_PROVIDER: "groq"
+  GROQ_MODEL: "llama-3.3-70b-versatile"
+  OLLAMA_MODEL: "qwen2.5:3b"
+  AGENT_DEFAULT_ENVIRONMENT: "staging"
+  COOKIE_SECURE: "true"
+  COOKIE_SAMESITE: "lax"
+  RATE_LIMIT_LOGIN_MAX: "10"
+  RATE_LIMIT_REGISTER_MAX: "5"
+  RATE_LIMIT_EVALUATIONS_MAX: "30"
+  RATE_LIMIT_CHAT_MAX: "60"
