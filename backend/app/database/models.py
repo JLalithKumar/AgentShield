@@ -63,10 +63,16 @@ class Agent(Base):
     versions = relationship(
         "AgentVersion",
         back_populates="agent",
-        cascade="all, delete-orphan",
+        cascade="save-update, merge",
+        passive_deletes=True,
         order_by="AgentVersion.created_at.desc()",
     )
-    deployments = relationship("Deployment", back_populates="agent", cascade="all, delete-orphan")
+    deployments = relationship(
+        "Deployment",
+        back_populates="agent",
+        cascade="save-update, merge",
+        passive_deletes=True,
+    )
 
 
 class AgentVersion(Base):
@@ -104,6 +110,14 @@ def _prevent_agent_version_mutation(mapper, connection, target):
     raise ValueError(
         f"AgentVersion {target.version_id} is immutable and cannot be modified in place. "
         "Create a new candidate version instead."
+    )
+
+
+@event.listens_for(AgentVersion, "before_delete")
+def _prevent_agent_version_delete(mapper, connection, target):
+    """Enforce version immutability against deletion at the persistence layer."""
+    raise ValueError(
+        f"AgentVersion {target.version_id} is immutable and cannot be deleted."
     )
 
 
@@ -175,6 +189,15 @@ class DeploymentAuditLog(Base):
     actor_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     actor_label = Column(String(120), nullable=True)
     created_at = Column(DateTime, default=utcnow_naive, nullable=False, index=True)
+
+
+@event.listens_for(DeploymentAuditLog, "before_update")
+@event.listens_for(DeploymentAuditLog, "before_delete")
+def _prevent_audit_log_mutation(mapper, connection, target):
+    """Ensure deployment audit trail records remain strictly append-only."""
+    raise ValueError(
+        f"DeploymentAuditLog {target.audit_id} is append-only and cannot be modified or deleted."
+    )
 
 
 class BankingToolReceipt(Base):

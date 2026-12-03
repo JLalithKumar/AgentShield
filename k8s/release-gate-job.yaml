@@ -1,0 +1,55 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: agentshield-release-gate-verify
+  namespace: agentshield
+  labels:
+    app.kubernetes.io/component: release-gate
+    app.kubernetes.io/part-of: agentshield
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 3600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/component: release-gate
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+      containers:
+        - name: release-gate-verifier
+          # Placeholder Amazon ECR immutable digest reference (coordinate actual account/region/digest with Dharshan)
+          image: <AWS_ACCOUNT_ID>.dkr.ecr.<AWS_REGION>.amazonaws.com/agentshield-backend@sha256:<BACKEND_IMAGE_DIGEST>
+          imagePullPolicy: IfNotPresent
+          command:
+            - python
+            - scripts/k8s_release_gate.py
+            - --base-url
+            - http://agentshield-backend:8000
+            - --agent-id
+            - banking-assistant
+            - --environment
+            - production
+            - --expected-image-digest
+            - sha256:<BACKEND_IMAGE_DIGEST>
+            - --require-evaluated
+            - --require-image-digest
+          env:
+            - name: AGENTSHIELD_API_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: agentshield-secrets
+                  key: AGENTSHIELD_API_TOKEN
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "250m"
+              memory: "256Mi"

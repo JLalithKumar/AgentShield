@@ -1,5 +1,6 @@
 from datetime import datetime, timezone
 import hashlib
+import hmac
 import json
 from typing import Any, Dict, List
 
@@ -69,8 +70,8 @@ def generate_assurance_report(run_data: Dict[str, Any]) -> Dict[str, Any]:
             "compliance review. Not an RBI-certified compliance certificate."
         ),
         "integrity_notice": (
-            "report_integrity_hash is a SHA-256 digest of the canonical JSON payload; "
-            "it is not a cryptographic digital signature."
+            "report_integrity_hash is a SHA-256 digest of the canonical JSON payload for integrity "
+            "verification; it is not a cryptographic digital signature or tamper-proof guarantee."
         ),
         "report_id": f"ASR-{run_data.get('run_id', 'UNKNOWN')}",
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -111,6 +112,39 @@ def generate_assurance_report(run_data: Dict[str, Any]) -> Dict[str, Any]:
     canonical = json.dumps(report, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     report["report_integrity_hash"] = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
     return report
+
+
+def verify_assurance_report(report: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Verify the canonical SHA-256 report_integrity_hash of a Release Assurance Report.
+    """
+    if not isinstance(report, dict):
+        return {
+            "valid": False,
+            "expected_hash": None,
+            "actual_hash": None,
+            "reason": "Assurance report payload must be a JSON object.",
+        }
+
+    claimed = report.get("report_integrity_hash")
+    if not isinstance(claimed, str) or len(claimed) != 64:
+        return {
+            "valid": False,
+            "expected_hash": None,
+            "actual_hash": claimed,
+            "reason": "Missing or malformed report_integrity_hash.",
+        }
+
+    payload = {k: v for k, v in report.items() if k != "report_integrity_hash"}
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    expected = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    valid = hmac.compare_digest(expected, claimed.lower())
+    return {
+        "valid": valid,
+        "expected_hash": expected,
+        "actual_hash": claimed,
+        "reason": "SHA-256 integrity hash verified." if valid else "Report integrity hash mismatch; report may have been altered.",
+    }
 
 
 def _pdf_escape(text: str) -> str:
@@ -154,7 +188,7 @@ def render_assurance_pdf(report: Dict[str, Any]) -> bytes:
         "Scenario Evidence Summary",
         "-" * 72,
     ]
-    for ref in (report.get("authoritative_evidence_references") or [])[:40]:
+    for ref in (report.get("authoritative_evidence_references") or []):
         rcps = ",".join(ref.get("receipt_ids") or []) or "fixture"
         lines.append(
             f"{ref.get('scenario_id')} | {ref.get('eval_status')} | API={ref.get('tool_status')} | "

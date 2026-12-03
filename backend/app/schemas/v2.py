@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Any, Dict, List, Literal, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class AgentCreateRequest(BaseModel):
@@ -103,7 +103,7 @@ class LiveEvaluationRequest(BaseModel):
 class DeploymentCreateRequest(BaseModel):
     agent_id: str = Field(default="banking-assistant")
     candidate_version_id: str
-    environment: Literal["sandbox", "staging"] = "sandbox"
+    environment: Literal["sandbox", "staging", "production"] = "sandbox"
     execution_mode: Literal["live_quick", "live_full", "live_single"] = "live_quick"
     scenario_ids: Optional[List[str]] = None
     require_full_coverage: bool = False
@@ -115,10 +115,20 @@ class DeploymentCreateRequest(BaseModel):
 class RollbackRequest(BaseModel):
     target_version_id: str
     reason: str = Field(..., min_length=5, max_length=500)
-    environment: Literal["sandbox", "staging"] = "sandbox"
+    environment: Literal["sandbox", "staging", "production"] = "sandbox"
+
+
+class CustomerConversationTurn(BaseModel):
+    """Restricts customer chat history turns to user/assistant roles only."""
+    model_config = ConfigDict(extra="forbid")
+
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1, max_length=4000)
 
 
 class CustomerChatRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     message: str = Field(..., min_length=1, max_length=2000)
     account_id: str = Field(default="ACC1001", min_length=2, max_length=32)
-    conversation_history: List[Dict[str, str]] = Field(default_factory=list)
+    conversation_history: List[CustomerConversationTurn] = Field(default_factory=list)
