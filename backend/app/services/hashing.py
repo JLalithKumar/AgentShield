@@ -83,6 +83,37 @@ def verify_version_config_hash(version_obj: Any) -> bool:
     return hmac.compare_digest(str(version_obj.config_hash), expected)
 
 
+def compute_approval_digest(
+    *,
+    approval_id: str,
+    agent_id: str,
+    environment: str,
+    baseline_version_id: str,
+    baseline_config_hash: str,
+    candidate_version_id: str,
+    candidate_config_hash: str,
+    evaluation_id: str,
+    policy_version: str,
+    suite_version: str,
+    release_verdict: str,
+) -> str:
+    """Compute canonical SHA-256 digest over an immutable release approval payload."""
+    payload = {
+        "approval_id": str(approval_id or ""),
+        "agent_id": str(agent_id or ""),
+        "environment": str(environment or ""),
+        "baseline_version_id": str(baseline_version_id or ""),
+        "baseline_config_hash": str(baseline_config_hash or ""),
+        "candidate_version_id": str(candidate_version_id or ""),
+        "candidate_config_hash": str(candidate_config_hash or ""),
+        "evaluation_id": str(evaluation_id or ""),
+        "policy_version": str(policy_version or ""),
+        "suite_version": str(suite_version or ""),
+        "release_verdict": str(release_verdict or ""),
+    }
+    return hashlib.sha256(canonical_json(payload).encode("utf-8")).hexdigest()
+
+
 def compute_report_digest(report_payload: Dict[str, Any]) -> str:
     """Compute a SHA-256 integrity digest (not a cryptographic signature) over report contents."""
     cleaned = {k: v for k, v in report_payload.items() if k != "report_integrity_hash"}

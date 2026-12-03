@@ -68,7 +68,12 @@ class Agent(Base):
         passive_deletes=True,
         order_by="AgentVersion.created_at.desc()",
     )
-    deployments = relationship("Deployment", back_populates="agent", cascade="save-update, merge", passive_deletes=True)
+    deployments = relationship(
+        "Deployment",
+        back_populates="agent",
+        cascade="save-update, merge",
+        passive_deletes=True,
+    )
 
 
 class AgentVersion(Base):

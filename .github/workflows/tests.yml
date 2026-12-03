@@ -11,13 +11,14 @@ on:
     branches:
       - main
       - feature/grand-finale-edition
+      - "finale/**"
 
 permissions:
   contents: read
 
 jobs:
   backend:
-    name: Backend Tests
+    name: Backend, Evaluator & Release Gate Tests
     runs-on: ubuntu-latest
 
     steps:
@@ -32,7 +33,14 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
 
-      - name: Run backend tests
+      - name: Verify duplicated package parity
+        run: python -m pytest tests/test_evaluator_v2.py -k test_duplicated_packages_parity -q
+
+      - name: Run release gate, audit & governance tests
+        run: |
+          python -m pytest tests/test_release_gate.py tests/test_audit.py tests/test_ci_release_gate_script.py tests/test_release_governance_and_e2e.py -q
+
+      - name: Run full backend & evaluator test suite
         run: python -m pytest -m "not live_llm" -q
 
   frontend:
