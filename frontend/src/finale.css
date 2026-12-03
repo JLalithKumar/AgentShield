@@ -113,19 +113,24 @@ button.brand { background: none; border: 0; padding: 0; color: inherit; text-ali
 .scene-viewport { position: relative; width: 100%; height: 100%; }
 .scene-live { position: absolute; inset: 0; }
 .hero-scene {
-  margin: 0; width: 100%; overflow: visible; padding: 12px;
-  border: 1px solid #E2E8F0; border-radius: 24px;
-  background: radial-gradient(ellipse at 50% 45%, #EEF2FF 0%, #F5F7FF 54%, #FFFFFF 100%);
-  box-shadow: 0 24px 54px -22px rgba(79, 70, 229, 0.15), 0 4px 12px rgba(15, 23, 42, 0.03);
+  margin: 0; width: 100%; overflow: visible; padding: 14px;
+  border: 1px solid rgba(199, 196, 215, 0.7); border-radius: 24px;
+  background-image:
+    linear-gradient(to right, rgba(199, 196, 215, 0.25) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(199, 196, 215, 0.25) 1px, transparent 1px),
+    radial-gradient(ellipse at 50% 45%, #EAEDFF 0%, #F2F3FF 54%, #FAF8FF 100%);
+  background-size: 28px 28px, 28px 28px, 100% 100%;
+  box-shadow: 0 24px 54px -22px rgba(67, 56, 202, 0.14), 0 4px 12px rgba(19, 27, 46, 0.03);
 }
 .hero-scene-stage {
   position: relative;
   width: 100%;
-  border-radius: 18px;
+  border-radius: 16px;
   overflow: hidden;
-  background: radial-gradient(circle at 50% 50%, rgba(238, 242, 255, 0.78) 0%, rgba(255, 255, 255, 0.2) 78%);
+  border: 1px solid rgba(199, 196, 215, 0.55);
+  background: radial-gradient(circle at 50% 50%, rgba(234, 237, 255, 0.72) 0%, #FFFFFF 82%);
 }
-.hero-scene .scene-viewport { height: clamp(290px, 38vw, 450px); }
+.hero-scene .scene-viewport { height: clamp(280px, 36vw, 410px); }
 .hero-scene-badges {
   position: absolute;
   inset: 12px 10px;
@@ -133,22 +138,65 @@ button.brand { background: none; border: 0; padding: 0; color: inherit; text-ali
 }
 .hero-mod-chip {
   position: absolute;
+  pointer-events: auto;
+  cursor: pointer;
   padding: 5px 12px;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.96);
-  border: 1px solid #E2E8F0;
-  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
+  border: 1px solid rgba(199, 196, 215, 0.85);
+  box-shadow: 0 2px 8px rgba(19, 27, 46, 0.06);
   font-size: 11px;
   font-weight: 700;
-  color: #0F172A;
+  color: #131B2E;
   backdrop-filter: blur(8px);
+  transition: border-color 120ms ease-out, transform 120ms ease-out, box-shadow 120ms ease-out;
 }
-.hero-mod-chip.tl { top: 5%; left: 3%; border-color: #E2E8F0; color: #0F172A; }
-.hero-mod-chip.ml { top: 43%; left: 1.5%; border-color: #E2E8F0; color: #0F172A; }
-.hero-mod-chip.bl { bottom: 7%; left: 5%; background: #E6FFFA; border-color: #A7F3D0; color: #0F766E; }
-.hero-mod-chip.tr { top: 5%; right: 3%; border-color: #E2E8F0; color: #0F172A; }
-.hero-mod-chip.mr { top: 43%; right: 1.5%; background: #CCFBF1; border-color: #99F6E4; color: #0F766E; }
-.hero-mod-chip.br { bottom: 7%; right: 4%; background: #EEF2FF; border-color: #C7D2FE; color: #4338CA; }
+.hero-mod-chip:hover {
+  border-color: #4338CA;
+  transform: translateY(-1px);
+}
+.hero-mod-chip.is-selected {
+  border-color: #4338CA;
+  box-shadow: 0 0 0 2px rgba(67, 56, 202, 0.22);
+}
+.hero-mod-chip.tl { top: 5%; left: 3%; }
+.hero-mod-chip.ml { top: 43%; left: 1.5%; }
+.hero-mod-chip.bl { bottom: 7%; left: 5%; background: #FFFFFF; border-color: rgba(0, 92, 84, 0.35); color: #00423C; }
+.hero-mod-chip.tr { top: 5%; right: 3%; }
+.hero-mod-chip.mr { top: 43%; right: 1.5%; background: #005C54; border-color: #00423C; color: #89F5E7; }
+.hero-mod-chip.br { bottom: 7%; right: 4%; background: #EAEDFF; border-color: rgba(67, 56, 202, 0.35); color: #4338CA; }
+.hero-arch-inspector {
+  margin-top: 12px;
+  padding: 11px 14px;
+  border-radius: 12px;
+  background: #FFFFFF;
+  border: 1px solid rgba(199, 196, 215, 0.65);
+  display: grid;
+  gap: 3px;
+}
+.hero-arch-inspector-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.hero-arch-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #059669;
+  flex-shrink: 0;
+}
+.hero-arch-inspector-head strong {
+  font-size: 13px;
+  font-weight: 700;
+  color: #131B2E;
+}
+.hero-arch-inspector p {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #464554;
+}
 @media (max-width: 640px) {
   .hero-scene-badges { display: none; }
 }

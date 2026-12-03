@@ -11,10 +11,10 @@ const LazyAuthSecurityScene = lazy(() => import('./components/auth/AuthSecurityS
 const EASE_OUT_EXPO = [0.22, 1, 0.36, 1];
 
 const CAPABILITY_LABELS = [
-  { id: 'validation', index: '01', label: 'Evidence Validation', position: 'top-left' },
-  { id: 'regression', index: '02', label: 'Regression Detection', position: 'top-right' },
-  { id: 'traceability', index: '03', label: 'Execution Traceability', position: 'bottom-left' },
-  { id: 'governance', index: '04', label: 'Release Governance', position: 'bottom-right' },
+  { id: 'validation', index: '01', label: 'Evidence Validation', position: 'top-left', desc: 'Cross-check every agent response against authoritative banking tool outputs before deployment.' },
+  { id: 'regression', index: '02', label: 'Regression Detection', position: 'top-right', desc: 'Catch tool-call drift, prompt regressions, and claim contradictions automatically.' },
+  { id: 'traceability', index: '03', label: 'Execution Traceability', position: 'bottom-left', desc: 'Replay ordered multi-agent events, tool arguments, and verified receipts.' },
+  { id: 'governance', index: '04', label: 'Release Governance', position: 'bottom-right', desc: 'Enforce ALLOW, BLOCK, and REVIEW policy gates backed by immutable evidence.' },
 ];
 
 export default function AuthPage(props) {
@@ -39,6 +39,8 @@ function AuthForm({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [localError, setLocalError] = useState('');
+  const [selectedPillarId, setSelectedPillarId] = useState('validation');
+  const activePillar = CAPABILITY_LABELS.find(item => item.id === selectedPillarId) || CAPABILITY_LABELS[0];
 
   const nameInputRef = useRef(null);
   const emailInputRef = useRef(null);
@@ -243,19 +245,26 @@ function AuthForm({
                 <path d="M418 312 L372 312 L348 268" stroke="#CBD5E1" strokeWidth="1" strokeDasharray="3 3" />
               </svg>
 
-              {/* Clean architectural capability labels */}
+              {/* Interactive 2x2 capability feature strip */}
               <ul className="auth-capability-nodes" aria-label="Core Verification Capabilities">
                 {CAPABILITY_LABELS.map((item) => (
-                  <li
-                    key={item.id}
-                    className={`auth-capability-node pos-${item.position}`}
-                  >
-                    <span className="auth-capability-dot" aria-hidden="true" />
-                    <span className="auth-capability-index" aria-hidden="true">{item.index}</span>
-                    <span className="auth-capability-text">{item.label}</span>
+                  <li key={item.id} className={`auth-capability-item pos-${item.position}`}>
+                    <button
+                      type="button"
+                      className={`auth-capability-node pos-${item.position} ${selectedPillarId === item.id ? 'is-active' : ''}`}
+                      aria-pressed={selectedPillarId === item.id}
+                      onClick={() => setSelectedPillarId(item.id)}
+                    >
+                      <span className="auth-capability-dot" aria-hidden="true" />
+                      <span className="auth-capability-index" aria-hidden="true">{item.index}</span>
+                      <span className="auth-capability-text">{item.label}</span>
+                    </button>
                   </li>
                 ))}
               </ul>
+              <p className="auth-pillar-detail" aria-live="polite">
+                <strong>{activePillar.label}:</strong> {activePillar.desc}
+              </p>
             </motion.div>
 
             {/* Minimal Information Footer */}

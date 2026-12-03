@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App from '../App';
+import AuthPage from '../AuthPage';
 import TraceExplorer from '../TraceExplorer';
 import WorkspaceHub from '../WorkspaceHub';
 
@@ -336,5 +337,19 @@ describe('Three-Workspace Grand Finale Suite', () => {
 
     await user.click(screen.getByRole('button', { name: /open novabank/i }));
     expect(onSwitch).toHaveBeenCalledWith('novabank');
+  });
+
+  it('updates Homepage HeroScene inspector bar and AuthPage capability detail bar on click', async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<App initialView="home" />);
+
+    expect(screen.getByText(/click any node above to inspect its change-control role\./i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Evidence DB' }));
+    expect(screen.getByText(/persists authoritative bankingtoolreceipt records/i)).toBeInTheDocument();
+    unmount();
+
+    render(<AuthPage onLogin={vi.fn()} onRegister={vi.fn()} />);
+    await user.click(screen.getByRole('button', { name: /regression detection/i }));
+    expect(screen.getByText(/catch tool-call drift, prompt regressions, and claim contradictions automatically\./i)).toBeInTheDocument();
   });
 });

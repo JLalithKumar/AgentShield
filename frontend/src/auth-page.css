@@ -63,8 +63,8 @@
   position: relative;
   width: 100%;
   min-height: 100%;
-  background: linear-gradient(155deg, #FFFFFF 0%, #F5F7FF 56%, #EEF2FF 100%);
-  border: 1px solid #E2E8F0;
+  background: linear-gradient(155deg, #FFFFFF 0%, #FAF8FF 54%, #F2F3FF 100%);
+  border: 1px solid rgba(199, 196, 215, 0.7);
   border-radius: 16px;
   padding: 32px 36px;
   display: flex;
@@ -72,7 +72,7 @@
   justify-content: space-between;
   gap: 20px;
   overflow: hidden;
-  color: #0F172A;
+  color: #131B2E;
 }
 
 @media (min-width: 1280px) {
@@ -300,19 +300,44 @@
   gap: 10px;
 }
 
+.auth-capability-item {
+  display: flex;
+}
+
 .auth-capability-node {
+  width: 100%;
+  cursor: pointer;
+  text-align: left;
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 12px;
-  background-color: rgba(255, 255, 255, 0.92);
-  border: 1px solid #E2E8F0;
+  padding: 9px 12px;
+  background-color: #FFFFFF;
+  border: 1px solid rgba(199, 196, 215, 0.75);
   border-radius: 10px;
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+  box-shadow: 0 2px 6px rgba(19, 27, 46, 0.04);
   font-size: 12px;
   font-weight: 600;
-  color: #0F172A;
+  color: #131B2E;
   white-space: nowrap;
+  transition: border-color 120ms ease-out, background-color 120ms ease-out;
+}
+
+.auth-capability-node:hover,
+.auth-capability-node.is-active {
+  background-color: #F2F3FF;
+  border-color: rgba(67, 56, 202, 0.55);
+}
+
+.auth-pillar-detail {
+  margin: 4px 2px 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: #464554;
+}
+
+.auth-pillar-detail strong {
+  color: #131B2E;
 }
 
 .auth-capability-dot {
