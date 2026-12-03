@@ -1,8 +1,9 @@
-import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import Icon from './Icon';
 import AuthSceneFallback from './components/auth/AuthSceneFallback';
-import AuthSceneErrorBoundary from './components/auth/AuthSceneErrorBoundary';
+import SceneViewport, { SceneErrorBoundary } from './components/scenes/SceneViewport';
+import useMediaMatches from './components/scenes/useMediaMatches';
 import './auth-page.css';
 
 const LazyAuthSecurityScene = lazy(() => import('./components/auth/AuthSecurityScene'));
@@ -16,42 +17,11 @@ const CAPABILITY_LABELS = [
   { id: 'governance', index: '04', label: 'Release Governance', position: 'bottom-right' },
 ];
 
-function useMediaMatches(query, defaultValue = false) {
-  const [matches, setMatches] = useState(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-      return defaultValue;
-    }
-    try {
-      return window.matchMedia(query).matches;
-    } catch {
-      return defaultValue;
-    }
-  });
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-      return undefined;
-    }
-    let mql;
-    try {
-      mql = window.matchMedia(query);
-    } catch {
-      return undefined;
-    }
-    const update = () => setMatches(mql.matches);
-    update();
-    if (typeof mql.addEventListener === 'function') {
-      mql.addEventListener('change', update);
-      return () => mql.removeEventListener('change', update);
-    }
-    mql.addListener?.(update);
-    return () => mql.removeListener?.(update);
-  }, [query]);
-
-  return matches;
+export default function AuthPage(props) {
+  return <AuthForm key={props.initialMode || 'login'} {...props} />;
 }
 
-export default function AuthPage({
+function AuthForm({
   initialMode = 'login',
   onLogin,
   onRegister,
@@ -59,7 +29,8 @@ export default function AuthPage({
   error = '',
   explanation = '',
   onClearError,
-  SceneComponent = LazyAuthSecurityScene,
+  onGoHome,
+  SceneComponent,
 }) {
   const [mode, setMode] = useState(initialMode);
   const [fullName, setFullName] = useState('');
@@ -78,12 +49,6 @@ export default function AuthPage({
 
   const prefersReducedMotion = useMediaMatches('(prefers-reduced-motion: reduce)', false);
   const isDesktop = useMediaMatches('(min-width: 1024px)', true);
-
-  useEffect(() => {
-    setMode(initialMode);
-    setLocalError('');
-    if (onClearError) onClearError();
-  }, [initialMode]);
 
   function switchMode(newMode, focusField = false) {
     if (newMode === mode) return;
@@ -253,11 +218,15 @@ export default function AuthPage({
             >
               <div className="auth-stage-canvas-box">
                 {isDesktop && !prefersReducedMotion ? (
-                  <AuthSceneErrorBoundary variant="desktop">
+                  SceneComponent ? <SceneErrorBoundary fallback={<AuthSceneFallback reason="error-boundary" />}>
                     <Suspense fallback={<AuthSceneFallback variant="desktop" reason="loading" />}>
                       <SceneComponent pointerRef={pointerRef} reducedMotion={prefersReducedMotion} />
                     </Suspense>
-                  </AuthSceneErrorBoundary>
+                  </SceneErrorBoundary> : <SceneViewport
+                    scene={LazyAuthSecurityScene}
+                    pointerRef={pointerRef}
+                    fallback={<AuthSceneFallback reason="webgl-unavailable" />}
+                  />
                 ) : (
                   <AuthSceneFallback
                     variant="desktop"
@@ -299,6 +268,7 @@ export default function AuthPage({
         {/* RIGHT PANEL — QUIET AUTHENTICATION INTERFACE */}
         <main className="auth-panel-form">
           <div className="auth-form-wrapper">
+            {onGoHome && <button type="button" className="auth-home-link" onClick={onGoHome}>← AgentShield homepage</button>}
             {/* Compact Mobile Brand Header (< 1024px) */}
             <header className="auth-mobile-header">
               <div className="auth-mobile-brand-left">

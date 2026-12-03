@@ -87,7 +87,11 @@ export async function apiRequest(url, options = {}) {
   const isJson = (resp.headers?.get?.('content-type') || '').includes('application/json');
   const payload = isJson ? await resp.json().catch(() => null) : null;
   if (!resp.ok) {
-    const msg = payload?.detail || payload?.message || `Request failed with HTTP ${resp.status}.`;
+    const detail = payload?.detail;
+    const validation = Array.isArray(detail)
+      ? detail.map(issue => [Array.isArray(issue?.loc) ? issue.loc.slice(1).join(' → ') : '', issue?.msg].filter(Boolean).join(' · ')).filter(Boolean).join(' · ')
+      : '';
+    const msg = validation || (typeof detail === 'string' && detail) || payload?.message || `Request failed with HTTP ${resp.status}.`;
     const err = new Error(msg);
     err.status = resp.status;
     err.payload = payload;

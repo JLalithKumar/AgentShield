@@ -36,7 +36,7 @@ const WORKSPACE_PAGES = {
       'Evaluation History',
       'clock',
       'Evaluation History',
-      'Review completed backend evaluation runs from the current browser session and inspect historical traces.',
+      'Find saved backend evaluation runs and inspect their recorded evidence.',
     ],
     policies: [
       'Policies',
@@ -74,6 +74,7 @@ export default function WorkspaceShell({
   onOpenSignIn,
   onSignOut,
   onGoHome,
+  onOpenWorkspaces,
   children,
 }) {
   const [expanded, setExpanded] = useState(false);
@@ -101,22 +102,20 @@ export default function WorkspaceShell({
       <a className="skip-link" href="#main-content">Skip to main content</a>
       <aside className="sidebar" aria-label="Application navigation">
         <div className="brand-row">
-          <div
+          <button
+            type="button"
             className="brand"
-            tabIndex={0}
-            role="button"
             onClick={onGoHome}
-            style={{ cursor: 'pointer' }}
             title="Return to homepage"
           >
             <span className="brand-mark" aria-hidden="true">
               <Icon name={workspace === 'novabank' ? 'building' : (workspace === 'studio' ? 'sliders' : 'shield')} size={26} />
             </span>
-            <div>
-              <strong>{activeWsMeta.label}</strong>
-              <small>{activeWsMeta.sub}</small>
-            </div>
-          </div>
+            <span>
+              <strong>AgentShield</strong>
+              <small>{activeWsMeta.label === 'AgentShield' ? activeWsMeta.sub : activeWsMeta.label}</small>
+            </span>
+          </button>
           <button
             ref={toggle}
             type="button"
@@ -158,6 +157,7 @@ export default function WorkspaceShell({
             </div>
           )}
           <nav aria-label="Primary navigation">
+            {onOpenWorkspaces && <button type="button" onClick={onOpenWorkspaces}><Icon name="layers" size={19} /> Workspaces</button>}
             {onGoHome && (
               <button
                 type="button"
@@ -197,7 +197,7 @@ export default function WorkspaceShell({
       </aside>
       <div className="stage">
         <header className="topbar" role="banner">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '16px', flexWrap: 'wrap' }}>
+          <div className="topbar-navigation">
             <nav className="breadcrumb" aria-label="Breadcrumb">
               <Icon name="command" size={15} aria-hidden="true" />
               <span>{activeWsMeta.label}</span>
@@ -208,7 +208,7 @@ export default function WorkspaceShell({
             {onSwitchWorkspace && (
               <nav className="workspace-switcher" aria-label="Enterprise workspaces">
                 {WORKSPACES.map((ws) => (
-                  <span key={ws.id} style={{ display: 'inline-flex', alignItems: 'center', gap: '2px' }}>
+                  <span key={ws.id} className="workspace-switcher-item">
                     <button
                       type="button"
                       className={`workspace-tab ${workspace === ws.id ? 'active' : ''}`}
@@ -235,15 +235,15 @@ export default function WorkspaceShell({
 
           <div className="topbar-actions">
             <div className="environment" role="status" aria-label="System environment">
-              <span><i aria-hidden="true" />{workspace === 'novabank' ? 'Approved Agent Active' : 'Deterministic + Live AI'}</span>
-              <span>{SCENARIOS.length} Banking Scenarios</span>
+              <span>{workspace === 'novabank' ? 'Synthetic banking' : `${SCENARIOS.length} Banking Scenarios`}</span>
             </div>
 
             {user ? (
               <div className="topbar-user">
-                <span className="topbar-user-email">
-                  {user.email}
-                </span>
+                <details className="workspace-profile">
+                  <summary aria-label="Account details"><span className="topbar-user-email">{user.email}</span><Icon name="chevron" size={13} /></summary>
+                  <div><strong>{user.full_name || 'AgentShield user'}</strong>{user.role && <small>{user.role}</small>}</div>
+                </details>
                 <button
                   type="button"
                   className="secondary topbar-auth-btn"
@@ -266,7 +266,7 @@ export default function WorkspaceShell({
           </div>
         </header>
         <main className="content" id="main-content" tabIndex={-1}>
-          <header className="page-heading">
+          <header className="page-heading workspace-page-heading" key={`${workspace}-${view}`}>
             <h1>{title}</h1>
             <p>{description}</p>
           </header>

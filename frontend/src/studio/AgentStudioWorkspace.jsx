@@ -1,12 +1,20 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { API_ENDPOINTS, apiRequest } from '../api';
-import { Badge, EmptyState, Metric } from '../DashboardUI';
-import { statusClass } from '../runDisplay';
+import { Badge, EmptyState, Metric, StatusToast } from '../DashboardUI';
+import { releaseLabel, statusClass } from '../runDisplay';
+import Icon from '../Icon';
+import ReleaseCheckpoint from '../ReleaseCheckpoint';
 
 const DEFAULT_AGENT_ID = 'banking-assistant';
 
-function MultiAgentArchitectureCanvas({ configSource, toolsCatalog, providerHealth }) {
+function MultiAgentArchitectureCanvas({ configSource, toolsCatalog, providerHealth, executing = false }) {
   const [selectedNodeId, setSelectedNodeId] = useState('coordinator');
+  const [zoom, setZoom] = useState(100);
+  const viewport = useRef(null);
+  const nodeTypes = [
+    ['command', 'Coordinator'], ['cpu', 'LLM agent'], ['database', 'Banking tool'],
+    ['shield', 'Verification'], ['activity', 'Response generation'],
+  ];
   const enabledTools = configSource?.enabled_tools || [];
   const adapterMode = configSource?.adapter_mode || configSource?.tool_adapter_config?.adapter_mode || 'authoritative';
   const nodes = [
@@ -79,8 +87,18 @@ function MultiAgentArchitectureCanvas({ configSource, toolsCatalog, providerHeal
         </div>
         <Badge tone="blue">READ-ONLY RUNTIME TOPOLOGY</Badge>
       </header>
-      <div className="ma-canvas-wrap">
-        <div className="ma-nodes-row" role="list" aria-label="Multi-agent pipeline nodes">
+      <div className={`ma-canvas-wrap studio-graph ${executing ? 'studio-graph-running' : ''}`}>
+        <div className="studio-graph-toolbar" aria-label="Workflow viewport controls">
+          <button type="button" className="secondary" aria-label="Pan workflow left" onClick={() => viewport.current.scrollBy({ left: -180 })}>←</button>
+          <button type="button" className="secondary" aria-label="Pan workflow right" onClick={() => viewport.current.scrollBy({ left: 180 })}>→</button>
+          <button type="button" className="secondary" aria-label="Zoom out" disabled={zoom <= 100} onClick={() => setZoom(zoom - 25)}>−</button>
+          <output aria-label="Workflow zoom">{zoom}%</output>
+          <button type="button" className="secondary" aria-label="Zoom in" disabled={zoom >= 175} onClick={() => setZoom(zoom + 25)}>+</button>
+          <button type="button" className="secondary" onClick={() => { setZoom(100); viewport.current.scrollLeft = 0; }}>Fit view</button>
+        </div>
+        {executing && <p className="graph-runtime-status" role="status">Playground execution requested. Waiting for the runtime response.</p>}
+        <div className="studio-graph-viewport" ref={viewport} tabIndex={0} role="region" aria-label="Scrollable architecture canvas">
+        <div className="ma-nodes-row" role="list" aria-label="Multi-agent pipeline nodes" style={{ '--graph-width': `${zoom}%` }} data-fit={zoom === 100}>
           {nodes.map((node, idx) => (
             <div key={node.id} role="listitem" style={{ display: 'contents' }}>
               <button
@@ -89,15 +107,17 @@ function MultiAgentArchitectureCanvas({ configSource, toolsCatalog, providerHeal
                 aria-pressed={selectedNodeId === node.id}
                 onClick={() => setSelectedNodeId(node.id)}
               >
-                <span className="ma-node-step">{node.step}</span>
+                <span className="studio-node-icon"><Icon name={nodeTypes[idx][0]} size={19} /></span>
+                <span className="ma-node-step">{nodeTypes[idx][1]}</span>
                 <strong className="ma-node-title">{node.title}</strong>
                 <span className="ma-node-sub">{node.sub}</span>
               </button>
               {idx < nodes.length - 1 && (
-                <span className="ma-connector" aria-hidden="true">→</span>
+                <span className="ma-connector" aria-hidden="true"><i />›</span>
               )}
             </div>
           ))}
+        </div>
         </div>
 
         <div className="ma-inspector" role="region" aria-label={`Inspecting ${inspected.title}`}>
@@ -290,6 +310,11 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
   }
 
   async function saveImmutableCandidate() {
+    const promptLength = Array.from(draft.system_prompt.trim()).length;
+    if (promptLength < 10 || promptLength > 8000) {
+      setError('System prompt must contain between 10 and 8,000 characters.');
+      return null;
+    }
     setBusy(true);
     setError('');
     setBanner(null);
@@ -424,13 +449,14 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
           async_mode: false,
         }),
       });
-      const verdict = String(evalOut.release_decision || evalOut.verdict || 'REVIEW').toUpperCase();
+      const label = releaseLabel(evalOut);
+      const verdict = label === 'ALLOWED' ? 'ALLOW' : label === 'BLOCKED' ? 'BLOCK' : label;
       setDeployResult({
         request_id: evalOut.evaluation_id || evalOut.run_id,
         evaluation_id: evalOut.evaluation_id || evalOut.run_id,
         candidate_version_id: targetId,
         release_verdict: verdict,
-        status: verdict === 'ALLOW' ? 'ELIGIBLE_FOR_PROMOTION' : (verdict === 'BLOCK' ? 'BLOCKED' : 'REVIEW_REQUIRED'),
+        status: verdict === 'ALLOW' ? 'ELIGIBLE_FOR_PROMOTION' : (verdict === 'BLOCK' ? 'BLOCKED' : verdict),
         decision_reason: evalOut.reason || `Evaluation finished with verdict ${verdict}.`,
         candidate_version_label: evalOut.candidate_version,
         candidate_config_hash: evalOut.candidate_config_hash,
@@ -474,7 +500,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
   }
 
   async function handleRollback() {
-    if (!activeDeployment || !rollbackTargetId) return;
+    if (!activeDeployment || !rollbackCandidates.some(version => version.version_id === rollbackTargetId) || !rollbackReason.trim()) return;
     setBusy(true);
     setError('');
     try {
@@ -519,6 +545,11 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
     });
     onNavigate('configure');
   }
+
+  const approvedVersionIds = new Set(auditLogs
+    .filter(log => log.environment === activeDeployment?.environment && log.release_verdict === 'ALLOW')
+    .map(log => log.resulting_active_version_id));
+  const rollbackCandidates = versions.filter(version => approvedVersionIds.has(version.version_id) && version.version_id !== activeDeployment?.active_version_id);
 
   if (loading && !agent) {
     return (
@@ -625,7 +656,8 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
         </form>
       )}
 
-      {banner && (
+      {banner?.tone === 'success' && <StatusToast onDismiss={() => setBanner(null)}>{banner.text}</StatusToast>}
+      {banner && banner.tone !== 'success' && (
         <div className={`notice ${banner.tone === 'danger' ? 'error' : ''}`} role="status">
           {banner.text}
         </div>
@@ -826,9 +858,12 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                 System Prompt
                 <textarea
                   className="prompt-editor"
+                  spellCheck={false}
+                  aria-describedby="studio-prompt-length"
                   value={draft.system_prompt}
                   onChange={(e) => setDraft({ ...draft, system_prompt: e.target.value })}
                 />
+                <small id="studio-prompt-length">{Array.from(draft.system_prompt).length.toLocaleString()} / 8,000 characters · Minimum 10</small>
               </label>
             </div>
 
@@ -1006,7 +1041,13 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
       )}
 
       {view === 'playground' && (
-        <div className="grid-two">
+        <div className="grid-two studio-playground">
+          <MultiAgentArchitectureCanvas
+            configSource={versions.find(version => version.version_id === playgroundVersionId) || activeVersion}
+            toolsCatalog={toolsCatalog}
+            providerHealth={providerHealth}
+            executing={playgroundBusy}
+          />
           <section className="panel card-padded">
             <header className="panel-heading" style={{ padding: 0, marginBottom: '14px', border: 0 }}>
               <div>
@@ -1100,7 +1141,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
             <header className="panel-heading" style={{ padding: 0, marginBottom: '14px', border: 0 }}>
               <div>
                 <h2>Immutable Agent Versions</h2>
-                <p>Canonical SHA-256 hashes guarantee configuration integrity across evaluation and promotion.</p>
+                <p>Compare immutable configurations and inspect the SHA-256 hashes used during evaluation and promotion.</p>
               </div>
             </header>
             <div className="table-scroll">
@@ -1189,6 +1230,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
               compareResult.differences?.length === 0 ? (
                 <p>Configurations are identical (same SHA-256 hash).</p>
               ) : (
+                <div className="table-scroll" tabIndex={0} role="region" aria-label="Configuration difference table">
                 <table className="diff-table">
                   <thead>
                     <tr>
@@ -1207,6 +1249,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                     ))}
                   </tbody>
                 </table>
+                </div>
               )
             )}
           </section>
@@ -1220,7 +1263,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
               <header className="panel-heading" style={{ padding: 0, marginBottom: '14px', border: 0 }}>
                 <div>
                   <h2>Request Evaluation &amp; Promotion</h2>
-                  <p>Promotes only if AgentShield Release Gate V2 returns ALLOW.</p>
+                  <p>Review a candidate evaluation or submit a separately authorized deployment request.</p>
                 </div>
               </header>
               <div className="stack">
@@ -1283,8 +1326,9 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
               <div className="stack">
                 <label>
                   Target Previously Approved Version
-                  <select value={rollbackTargetId} onChange={(e) => setRollbackTargetId(e.target.value)}>
-                    {versions.map((v) => (
+                  <select value={rollbackCandidates.some(version => version.version_id === rollbackTargetId) ? rollbackTargetId : ''} onChange={(e) => setRollbackTargetId(e.target.value)}>
+                    <option value="">Select a previously approved version</option>
+                    {rollbackCandidates.map((v) => (
                       <option key={v.version_id} value={v.version_id}>
                         {v.version_label} ({v.version_id})
                       </option>
@@ -1299,7 +1343,8 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                     onChange={(e) => setRollbackReason(e.target.value)}
                   />
                 </label>
-                <button type="button" className="secondary" disabled={busy || !activeDeployment} onClick={handleRollback}>
+                {rollbackCandidates.length === 0 && <small>No previous approval was found in the returned audit records.</small>}
+                <button type="button" className="secondary" disabled={busy || !rollbackReason.trim() || !rollbackCandidates.some(version => version.version_id === rollbackTargetId)} onClick={handleRollback}>
                   Execute Audited Rollback
                 </button>
               </div>
@@ -1307,6 +1352,14 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
           </div>
 
           {deployResult && (
+            <>
+            <ReleaseCheckpoint
+              decision={deployResult.release_verdict}
+              reason={deployResult.decision_reason}
+              candidate={deployResult.candidate_version_label || selectedCandidateId}
+              activeVersion={deployResult.current_active_version_label || activeVersion?.version_label}
+              promoted={deployResult.promoted}
+            />
             <section className="panel card-padded" aria-label="Latest deployment gate outcome">
               <header className="panel-heading" style={{ padding: 0, marginBottom: '12px', border: 0 }}>
                 <h3>Release Gate Outcome: {deployResult.release_verdict || deployResult.status}</h3>
@@ -1333,6 +1386,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                 </div>
               )}
             </section>
+            </>
           )}
 
           <section className="panel card-padded">

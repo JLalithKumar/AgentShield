@@ -1,22 +1,41 @@
-import { useState, useEffect, useCallback, useRef } from 'react';
+import { Suspense, lazy, useState, useEffect, useCallback, useRef } from 'react';
 import { createDemoRun } from './demoResults';
 import { firstScenario, normalizeResponse } from './runDisplay';
 import WorkspaceShell from './WorkspaceShell';
-import EvaluationConsole from './EvaluationConsole';
-import ScenarioLibrary from './ScenarioLibrary';
-import TraceExplorer from './TraceExplorer';
-import EvaluationHistory from './EvaluationHistory';
-import AgentStudioWorkspace from './studio/AgentStudioWorkspace';
-import NovaBankWorkspace from './novabank/NovaBankWorkspace';
-import { PoliciesView, ReleaseAuditView } from './shield/PoliciesAndAudit';
 import Homepage from './Homepage';
 import AuthModal from './AuthModal';
-import AuthPage from './AuthPage';
 import Icon from './Icon';
+import WorkspaceHub from './WorkspaceHub';
 import { API_ENDPOINTS, getCsrfToken } from './api';
 import './App.css';
 import './trace-enhancements.css';
 import './enterprise.css';
+import './finale.css';
+
+const routeLoaders = {
+  EvaluationConsole: () => import('./EvaluationConsole'),
+  ScenarioLibrary: () => import('./ScenarioLibrary'),
+  TraceExplorer: () => import('./TraceExplorer'),
+  EvaluationHistory: () => import('./EvaluationHistory'),
+  AgentStudioWorkspace: () => import('./studio/AgentStudioWorkspace'),
+  NovaBankWorkspace: () => import('./novabank/NovaBankWorkspace'),
+  PoliciesView: () => import('./shield/PoliciesAndAudit').then(module => ({ default: module.PoliciesView })),
+  ReleaseAuditView: () => import('./shield/PoliciesAndAudit').then(module => ({ default: module.ReleaseAuditView })),
+  AuthPage: () => import('./AuthPage'),
+};
+
+// Keep the existing synchronous component assertions independent of chunk fetch timing.
+const testRoutes = import.meta.env.MODE === 'test'
+  ? Object.fromEntries(await Promise.all(Object.entries(routeLoaders).map(async ([name, load]) => [name, (await load()).default])))
+  : {};
+const {
+  EvaluationConsole, ScenarioLibrary, TraceExplorer, EvaluationHistory,
+  AgentStudioWorkspace, NovaBankWorkspace, PoliciesView, ReleaseAuditView, AuthPage,
+} = Object.fromEntries(Object.entries(routeLoaders).map(([name, load]) => [name, testRoutes[name] || lazy(load)]));
+
+function RouteLoading() {
+  return <div className="route-loading" role="status">Loading AgentShield…</div>;
+}
 
 const STUDIO_VIEWS = ['overview', 'configure', 'models', 'playground', 'versions', 'deployments'];
 const SHIELD_VIEWS = ['evaluations', 'library', 'trace', 'history', 'policies', 'audit'];
@@ -26,6 +45,7 @@ function parseInitialLocation(initialView) {
   if (initialView) {
     if (initialView === 'auth') return { page: 'auth', workspace: 'shield', workspaceView: 'evaluations' };
     if (initialView === 'home') return { page: 'home', workspace: 'shield', workspaceView: 'evaluations' };
+    if (initialView === 'workspaces') return { page: 'hub', workspace: 'shield', workspaceView: 'evaluations' };
     if (SHIELD_VIEWS.includes(initialView)) {
       return { page: 'app', workspace: 'shield', workspaceView: initialView };
     }
@@ -45,12 +65,13 @@ function parseInitialLocation(initialView) {
 
   if (typeof window !== 'undefined' && window.location && window.location.pathname) {
     const path = window.location.pathname;
-    if (path === '/' || path === '/auth') {
+    if (path === '/auth') {
       return { page: 'auth', workspace: 'shield', workspaceView: 'evaluations' };
     }
-    if (path === '/home') {
+    if (path === '/' || path === '/home') {
       return { page: 'home', workspace: 'shield', workspaceView: 'evaluations' };
     }
+    if (path === '/workspaces') return { page: 'hub', workspace: 'shield', workspaceView: 'evaluations' };
     if (path === '/studio' || path.startsWith('/studio/')) {
       const sub = path.replace(/^\/studio\/?/, '').split('/')[0];
       return { page: 'app', workspace: 'studio', workspaceView: STUDIO_VIEWS.includes(sub) ? sub : 'overview' };
@@ -88,6 +109,8 @@ export default function App({ initialView, initialUser }) {
   const [error, setError] = useState('');
   const [filters, setFilters] = useState({ query: '', status: 'ALL', id: 'T002' });
   const [historyRuns, setHistoryRuns] = useState([]);
+  const [historyError, setHistoryError] = useState('');
+  const [historyLoading, setHistoryLoading] = useState(false);
 
   const [user, setUser] = useState(() => {
     if (initialUser !== undefined) return initialUser;
@@ -108,24 +131,32 @@ export default function App({ initialView, initialUser }) {
   const [authModalExplanation, setAuthModalExplanation] = useState('');
 
   const abortControllerRef = useRef(null);
+  const historyRequestRef = useRef(null);
+  const historyDetailRef = useRef(null);
   const selected = run?.results?.find(row => row.scenario_id === selectedId) || run?.results?.[0];
 
   const fetchHistory = useCallback(async () => {
+    historyRequestRef.current?.abort();
+    const controller = new AbortController();
+    historyRequestRef.current = controller;
+    setHistoryLoading(true);
+    setHistoryError('');
     try {
-      const resp = await fetch(API_ENDPOINTS.evaluations, { credentials: 'include' });
-      if (resp.ok) {
-        const data = await resp.json();
-        if (Array.isArray(data)) {
-          const formatted = data.map(item => ({
-            ...item,
-            candidate_version: item.candidate_version || 'v1.1',
-            recorded_at: item.created_at || new Date().toISOString(),
-          }));
-          setHistoryRuns(formatted);
-        }
-      }
+      const resp = await fetch(API_ENDPOINTS.evaluations, { credentials: 'include', signal: controller.signal });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const data = await resp.json();
+      if (!Array.isArray(data)) throw new Error('Unexpected history response');
+      if (controller.signal.aborted) return;
+      setHistoryRuns(previous => {
+        const saved = new Map(previous.map(item => [item.run_id, item]));
+        const loaded = data.map(item => ({ ...saved.get(item.run_id), ...item, recorded_at: item.created_at || saved.get(item.run_id)?.recorded_at }));
+        const ids = new Set(loaded.map(item => item.run_id));
+        return [...previous.filter(item => !ids.has(item.run_id) && item.results?.length), ...loaded];
+      });
     } catch {
-      // Ignore background fetch error
+      if (!controller.signal.aborted) setHistoryError('Could not load saved evaluations. Try again.');
+    } finally {
+      if (!controller.signal.aborted) setHistoryLoading(false);
     }
   }, []);
 
@@ -134,7 +165,9 @@ export default function App({ initialView, initialUser }) {
       const resp = await fetch(API_ENDPOINTS.authMe, { credentials: 'include' });
       if (resp.ok) {
         const data = await resp.json();
-        setUser(data.authenticated && data.user ? data.user : null);
+        const sessionUser = data.authenticated && data.user ? data.user : null;
+        setUser(sessionUser);
+        if (sessionUser) fetchHistory();
       } else {
         setUser(null);
       }
@@ -143,14 +176,23 @@ export default function App({ initialView, initialUser }) {
     } finally {
       setAuthChecking(false);
     }
-  }, []);
+  }, [fetchHistory]);
 
   useEffect(() => {
     if (import.meta.env.MODE !== 'test') {
       checkAuth();
+    }
+    return () => {
+      historyRequestRef.current?.abort();
+      historyDetailRef.current?.abort();
+    };
+  }, [checkAuth]);
+
+  useEffect(() => {
+    if (import.meta.env.MODE !== 'test' && user && page === 'app' && workspace === 'shield' && workspaceView === 'history') {
       fetchHistory();
     }
-  }, [checkAuth, fetchHistory]);
+  }, [fetchHistory, user, page, workspace, workspaceView]);
 
   useEffect(() => {
     function handlePopState() {
@@ -167,8 +209,8 @@ export default function App({ initialView, initialUser }) {
     if (authChecking || import.meta.env.MODE === 'test') return;
 
     if (!user) {
-      if (page === 'app' && workspace !== 'novabank') {
-        const currentTarget = routePathFor(workspace, workspaceView);
+      if (page === 'hub' || (page === 'app' && workspace !== 'novabank' && !(workspace === 'shield' && workspaceView === 'library'))) {
+        const currentTarget = page === 'hub' ? '/workspaces' : routePathFor(workspace, workspaceView);
         setPendingRoute(currentTarget);
         setAuthExplanation('Please sign in to access your AgentShield workspace.');
         setPage('auth');
@@ -177,10 +219,10 @@ export default function App({ initialView, initialUser }) {
         }
       }
     } else if (page === 'auth') {
-      const target = pendingRoute && (pendingRoute.startsWith('/app') || pendingRoute.startsWith('/studio') || pendingRoute.startsWith('/novabank'))
+      const target = pendingRoute === '/workspaces' ? 'hub' : pendingRoute && (pendingRoute.startsWith('/app') || pendingRoute.startsWith('/studio') || pendingRoute.startsWith('/novabank'))
         ? 'app'
         : 'home';
-      const targetUrl = target === 'app' ? pendingRoute : '/home';
+      const targetUrl = target === 'home' ? '/home' : pendingRoute;
       setPage(target);
       if (target === 'app') {
         const loc = parseInitialLocation();
@@ -204,9 +246,16 @@ export default function App({ initialView, initialUser }) {
 
   function navigateHome() {
     setPage('home');
+    setPendingRoute(null);
     if (typeof window !== 'undefined' && window.history) {
       window.history.pushState({}, '', '/home');
     }
+    document.documentElement.scrollTop = 0;
+  }
+
+  function openWorkspaces() {
+    setPage('hub');
+    window.history.pushState({}, '', '/workspaces');
     document.documentElement.scrollTop = 0;
   }
 
@@ -354,7 +403,7 @@ export default function App({ initialView, initialUser }) {
       const data = normalizeResponse(await response.json());
       if (!controller.signal.aborted) {
         showRun(data, 'api');
-        const saved = { ...data, candidate_version: data.candidate_version || candidate, recorded_at: new Date().toISOString() };
+        const saved = { ...data, candidate_version: data.candidate_version || candidate, recorded_at: data.created_at };
         setHistoryRuns(previous => [saved, ...previous.filter(r => r.run_id !== saved.run_id)].slice(0, 25));
       }
     } catch (err) {
@@ -369,36 +418,42 @@ export default function App({ initialView, initialUser }) {
   }
 
   async function openHistory(saved) {
-    setWorkspace('shield');
+    historyDetailRef.current?.abort();
+    setHistoryError('');
     if (saved.results && saved.results.length > 0) {
       showRun(saved, 'api');
       setCandidate(saved.candidate_version);
-      navigateWorkspaceView('trace');
+      switchWorkspace('shield', 'trace');
       return;
     }
 
-    setLoading(true);
+    const controller = new AbortController();
+    historyDetailRef.current = controller;
+    setHistoryLoading(true);
     try {
-      const resp = await fetch(API_ENDPOINTS.evaluationDetails(saved.run_id), { credentials: 'include' });
+      const resp = await fetch(API_ENDPOINTS.evaluationDetails(saved.run_id), { credentials: 'include', signal: controller.signal });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const fullRun = normalizeResponse(await resp.json());
+      if (controller.signal.aborted) return;
       showRun(fullRun, 'api');
       setCandidate(fullRun.candidate_version);
-      setWorkspaceView('trace');
-      window.history?.pushState({}, '', '/app/trace');
+      setHistoryRuns(previous => {
+        const existing = previous.find(item => item.run_id === fullRun.run_id);
+        const record = { ...existing, ...fullRun, recorded_at: fullRun.created_at || existing?.recorded_at };
+        return existing ? previous.map(item => item.run_id === fullRun.run_id ? record : item) : [record, ...previous];
+      });
+      switchWorkspace('shield', 'trace');
     } catch {
-      showRun(saved, 'api');
-      setCandidate(saved.candidate_version);
-      setWorkspaceView('trace');
+      if (!controller.signal.aborted) {
+        setHistoryError('Could not load the saved evidence for this evaluation.');
+        switchWorkspace('shield', 'history');
+      }
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted) setHistoryLoading(false);
     }
   }
 
   async function openShieldEvalById(evalId) {
-    setWorkspace('shield');
-    setWorkspaceView('evaluations');
-    window.history?.pushState({}, '', '/app/evaluations');
     await openHistory({ run_id: evalId });
   }
 
@@ -422,7 +477,9 @@ export default function App({ initialView, initialUser }) {
       setAuthModalOpen(false);
       fetchHistory();
 
-      if (pendingRoute && (pendingRoute.startsWith('/app') || pendingRoute.startsWith('/studio') || pendingRoute.startsWith('/novabank'))) {
+      if (pendingRoute === '/workspaces') {
+        openWorkspaces();
+      } else if (pendingRoute && (pendingRoute.startsWith('/app') || pendingRoute.startsWith('/studio') || pendingRoute.startsWith('/novabank'))) {
         if (pendingRoute.startsWith('/studio')) {
           setWorkspace('studio');
           setWorkspaceView(pendingRoute.replace(/^\/studio\/?/, '').split('/')[0] || 'overview');
@@ -468,7 +525,9 @@ export default function App({ initialView, initialUser }) {
       setAuthModalOpen(false);
       fetchHistory();
 
-      if (pendingRoute && (pendingRoute.startsWith('/app') || pendingRoute.startsWith('/studio') || pendingRoute.startsWith('/novabank'))) {
+      if (pendingRoute === '/workspaces') {
+        openWorkspaces();
+      } else if (pendingRoute && (pendingRoute.startsWith('/app') || pendingRoute.startsWith('/studio') || pendingRoute.startsWith('/novabank'))) {
         if (pendingRoute.startsWith('/studio')) {
           setWorkspace('studio');
           setWorkspaceView(pendingRoute.replace(/^\/studio\/?/, '').split('/')[0] || 'overview');
@@ -495,6 +554,10 @@ export default function App({ initialView, initialUser }) {
   }
 
   async function handleSignOut() {
+    historyRequestRef.current?.abort();
+    historyDetailRef.current?.abort();
+    setHistoryLoading(false);
+    setHistoryError('');
     if (abortControllerRef.current) {
       abortControllerRef.current.abort();
       abortControllerRef.current = null;
@@ -531,12 +594,14 @@ export default function App({ initialView, initialUser }) {
   }
 
   function openSignInModal() {
+    setAuthError('');
     setAuthModalMode('login');
     setAuthModalExplanation('');
     setAuthModalOpen(true);
   }
 
   function openSignUpModal() {
+    setAuthError('');
     setAuthModalMode('register');
     setAuthModalExplanation('');
     setAuthModalOpen(true);
@@ -605,6 +670,7 @@ export default function App({ initialView, initialUser }) {
 
   if (page === 'auth' && !user) {
     return (
+      <Suspense fallback={<RouteLoading />}>
       <AuthPage
         initialMode="login"
         onLogin={handleLogin}
@@ -612,12 +678,20 @@ export default function App({ initialView, initialUser }) {
         loading={authLoading}
         error={authError}
         explanation={authExplanation}
+        onGoHome={navigateHome}
         onClearError={() => {
           setAuthError('');
           setAuthExplanation('');
         }}
       />
+      </Suspense>
     );
+  }
+
+  if (page === 'hub') {
+    return user
+      ? <WorkspaceHub user={user} onSwitchWorkspace={switchWorkspace} onGoHome={navigateHome} onSignOut={handleSignOut} />
+      : <RouteLoading />;
   }
 
   if (page === 'home') {
@@ -633,6 +707,14 @@ export default function App({ initialView, initialUser }) {
           onOpenSignIn={openSignInModal}
           onOpenSignUp={openSignUpModal}
           onSignOut={handleSignOut}
+          onOpenWorkspaces={openWorkspaces}
+          onOpenSecureSignIn={() => {
+            setAuthError('');
+            setAuthExplanation('');
+            setPendingRoute('/workspaces');
+            setPage('auth');
+            window.history.pushState({}, '', '/auth');
+          }}
         />
         <AuthModal
           isOpen={authModalOpen}
@@ -661,7 +743,9 @@ export default function App({ initialView, initialUser }) {
         onOpenSignIn={openSignInModal}
         onSignOut={handleSignOut}
         onGoHome={navigateHome}
+        onOpenWorkspaces={user ? openWorkspaces : undefined}
       >
+        <Suspense fallback={<RouteLoading />}>
         {workspace === 'studio' && (
           <AgentStudioWorkspace
             view={workspaceView}
@@ -686,7 +770,7 @@ export default function App({ initialView, initialUser }) {
             onPreview={() => preview()}
             onRunComplete={(liveRun) => {
               showRun(liveRun, 'api');
-              const saved = { ...liveRun, recorded_at: new Date().toISOString() };
+              const saved = { ...liveRun, recorded_at: liveRun.created_at };
               setHistoryRuns((previous) => [saved, ...previous.filter((r) => r.run_id !== saved.run_id)].slice(0, 25));
             }}
             loading={loading}
@@ -723,7 +807,9 @@ export default function App({ initialView, initialUser }) {
             runs={historyRuns}
             onOpen={openHistory}
             onConsole={() => navigateWorkspaceView('evaluations')}
-            loading={loading}
+            loading={historyLoading}
+            error={historyError}
+            onRetry={fetchHistory}
             user={user}
           />
         )}
@@ -733,6 +819,7 @@ export default function App({ initialView, initialUser }) {
         {workspace === 'shield' && workspaceView === 'audit' && (
           <ReleaseAuditView runs={historyRuns} />
         )}
+        </Suspense>
       </WorkspaceShell>
 
       <AuthModal

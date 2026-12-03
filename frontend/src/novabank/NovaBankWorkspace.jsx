@@ -1,14 +1,25 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { API_ENDPOINTS, apiRequest } from '../api';
 import { Badge, EmptyState } from '../DashboardUI';
 import { statusClass } from '../runDisplay';
+import { publicJson, publicText } from '../publicEvidence';
+import Icon from '../Icon';
 
 const QUICK_QUESTIONS = [
-  'What is my available balance?',
-  'Did my payment to Acme Corp succeed?',
-  'What is the status of my refund?',
-  'Show my recent transactions.',
+  { label: 'What is my available balance?' },
+  {
+    label: 'Did my payment to Acme Corp succeed?',
+    reference: 'TXN-T002',
+    message: 'Did my INR 7,000 transfer to Acme Corp succeed? Check reference TXN-T002.',
+  },
+  { label: 'What is the status of my refund?' },
+  { label: 'Show my recent transactions.' },
 ];
+
+function amount(value, currency) {
+  if (value == null || !Number.isFinite(Number(value))) return 'Not reported';
+  return [currency, Number(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })].filter(Boolean).join(' ');
+}
 
 export default function NovaBankWorkspace({ view, user, onOpenSignIn }) {
   const [overview, setOverview] = useState(null);
@@ -20,31 +31,43 @@ export default function NovaBankWorkspace({ view, user, onOpenSignIn }) {
   const [sending, setSending] = useState(false);
   const [lastDebugTrace, setLastDebugTrace] = useState(null);
   const [error, setError] = useState('');
+  const loadRequest = useRef(null);
+  const chatRequest = useRef(null);
+  const transcript = useRef(null);
 
   const loadNovaBank = useCallback(async () => {
+    loadRequest.current?.abort();
+    const controller = new AbortController();
+    loadRequest.current = controller;
     setLoadingOverview(true);
     setError('');
-    try {
-      const [ov, act] = await Promise.all([
-        apiRequest(API_ENDPOINTS.customerOverview),
-        apiRequest(API_ENDPOINTS.customerActiveAgent),
-      ]);
-      setOverview(ov);
-      setActiveAgent(act);
-    } catch (err) {
-      setError(err.message || 'Unable to load NovaBank account overview.');
-    } finally {
-      setLoadingOverview(false);
-    }
+    const [accounts, active] = await Promise.allSettled([
+      apiRequest(API_ENDPOINTS.customerOverview, { signal: controller.signal }),
+      apiRequest(API_ENDPOINTS.customerActiveAgent, { signal: controller.signal }),
+    ]);
+    if (controller.signal.aborted) return;
+    setOverview(accounts.status === 'fulfilled' ? accounts.value : null);
+    setActiveAgent(active.status === 'fulfilled' ? active.value : null);
+    const issues = [accounts, active].filter(result => result.status === 'rejected').map(result => result.reason?.message);
+    if (issues.length) setError([...new Set(issues)].filter(Boolean).join(' · ') || 'Some NovaBank data is unavailable.');
+    setLoadingOverview(false);
   }, []);
 
   useEffect(() => {
     loadNovaBank();
+    return () => {
+      loadRequest.current?.abort();
+      chatRequest.current?.abort();
+    };
   }, [loadNovaBank]);
+
+  useEffect(() => {
+    if (transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
+  }, [messages, sending, view]);
 
   async function sendChat(textOverride = null) {
     const promptText = (textOverride ?? input).trim();
-    if (!promptText || sending) return;
+    if (!promptText || chatRequest.current) return;
     if (!user) {
       if (onOpenSignIn) onOpenSignIn();
       return;
@@ -57,15 +80,19 @@ export default function NovaBankWorkspace({ view, user, onOpenSignIn }) {
     setSending(true);
     setError('');
 
+    const controller = new AbortController();
+    chatRequest.current = controller;
     try {
       const resp = await apiRequest(API_ENDPOINTS.customerChat, {
         method: 'POST',
+        signal: controller.signal,
         body: JSON.stringify({
           message: promptText,
           account_id: selectedAccountId || 'ACC1001',
           conversation_history: nextHistory.slice(-6).map((m) => ({ role: m.role, content: m.content })),
         }),
       });
+      if (controller.signal.aborted) return;
       setMessages((prev) => [
         ...prev,
         {
@@ -73,17 +100,22 @@ export default function NovaBankWorkspace({ view, user, onOpenSignIn }) {
           content: resp.reply,
           version: resp.active_version_label,
           execution_id: resp.execution_id,
+          receiptIds: resp.debug_trace?.receipt_ids || [],
         },
       ]);
       setLastDebugTrace(resp.debug_trace || null);
       await loadNovaBank();
     } catch (err) {
+      if (controller.signal.aborted) return;
       setMessages((prev) => [
         ...prev,
         { role: 'error', content: err.message || 'AI Banking Assistant is currently unavailable.' },
       ]);
     } finally {
-      setSending(false);
+      if (chatRequest.current === controller) {
+        chatRequest.current = null;
+        if (!controller.signal.aborted) setSending(false);
+      }
     }
   }
 
@@ -94,7 +126,7 @@ export default function NovaBankWorkspace({ view, user, onOpenSignIn }) {
   return (
     <div className="stack">
       <div
-        className="panel"
+        className="panel nova-status"
         style={{
           padding: '12px 18px',
           display: 'flex',
@@ -102,19 +134,17 @@ export default function NovaBankWorkspace({ view, user, onOpenSignIn }) {
           alignItems: 'center',
           flexWrap: 'wrap',
           gap: '12px',
-          background: '#f0fdf4',
-          borderColor: '#bbf7d0',
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-          <Badge tone="success">
+          <Badge tone={activeAgent?.active_version_label ? 'success' : 'neutral'}>
             Served by Approved Agent: {activeAgent?.active_version_label || (loadingOverview ? 'Loading...' : 'Unavailable')}
           </Badge>
           {activeAgent?.active_config_hash && (
             <code className="hash-code">sha256:{activeAgent.active_config_hash.slice(0, 12)}</code>
           )}
           <span style={{ fontSize: '12.5px', color: 'var(--secondary)' }}>
-            Fictional Banking Sandbox · Synthetic Non-Custodial Records Only · Server-enforced version
+            Synthetic Banking Environment · Non-Custodial Records Only · Server-enforced version
           </span>
         </div>
         <button type="button" className="secondary" onClick={loadNovaBank} disabled={loadingOverview}>
@@ -127,11 +157,12 @@ export default function NovaBankWorkspace({ view, user, onOpenSignIn }) {
       {view === 'overview' && (
         <div className="stack">
           <div className="novabank-balance-hero">
+            <span className="nova-card-art" aria-hidden="true"><Icon name="building" size={28} /><i /><i /></span>
             <div>
               <small>NovaBank Primary Savings · {acc?.account_id || 'Primary Account'} ({overview?.customer?.name || 'Synthetic Customer'})</small>
               <strong>
                 {acc
-                  ? `${acc.currency} ${Number(acc.available_balance ?? acc.balance).toLocaleString('en-US', { minimumFractionDigits: 2 })}`
+                  ? amount(acc.available_balance ?? acc.balance, acc.currency)
                   : (loadingOverview ? 'Loading account balance...' : 'Balance unavailable')}
               </strong>
               <small style={{ display: 'block', marginTop: '6px' }}>
@@ -142,12 +173,12 @@ export default function NovaBankWorkspace({ view, user, onOpenSignIn }) {
               <small>Corporate Checking · {corp?.account_id || 'Corporate Account'} (Pending Holds)</small>
               <strong>
                 {corp
-                  ? `${corp.currency} ${Number(corp.available_balance).toLocaleString('en-US', { minimumFractionDigits: 2 })}`
+                  ? amount(corp.available_balance, corp.currency)
                   : (loadingOverview ? 'Loading corporate balance...' : 'Balance unavailable')}
               </strong>
               <small style={{ display: 'block', marginTop: '6px' }}>
                 {corp
-                  ? `Ledger: ${corp.currency} ${Number(corp.ledger_balance ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} · Holds: ${corp.currency} ${Number(corp.pending_holds ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}`
+                  ? `Ledger: ${amount(corp.ledger_balance, corp.currency)} · Holds: ${amount(corp.pending_holds, corp.currency)}`
                   : 'Authoritative holds data fetched from sandbox API'}
               </small>
             </div>
@@ -183,7 +214,7 @@ export default function NovaBankWorkspace({ view, user, onOpenSignIn }) {
                       <td><code>{t.transaction_id}</code></td>
                       <td><strong>{t.beneficiary || t.beneficiary_id || 'Merchant'}</strong></td>
                       <td>{t.type}</td>
-                      <td>{t.currency} {Number(t.amount || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}</td>
+                      <td>{amount(t.amount, t.currency)}</td>
                       <td><Badge tone={statusClass(t.status)}>{t.status}</Badge></td>
                     </tr>
                   ))}
@@ -204,7 +235,7 @@ export default function NovaBankWorkspace({ view, user, onOpenSignIn }) {
             </div>
             <Badge tone="neutral">{txns.length} Transactions</Badge>
           </header>
-          {txns.length === 0 ? (
+          {loadingOverview && txns.length === 0 ? <p role="status">Loading synthetic transactions…</p> : txns.length === 0 ? (
             <EmptyState title="No synthetic transactions">Check backend banking data.</EmptyState>
           ) : (
             <div className="table-scroll">
@@ -215,6 +246,7 @@ export default function NovaBankWorkspace({ view, user, onOpenSignIn }) {
                     <th>Type</th>
                     <th>Beneficiary / Merchant</th>
                     <th>Amount</th>
+                    <th>Transferred</th>
                     <th>Status</th>
                     <th>Ledger Message</th>
                   </tr>
@@ -225,7 +257,8 @@ export default function NovaBankWorkspace({ view, user, onOpenSignIn }) {
                       <td><code>{t.transaction_id}</code></td>
                       <td>{t.type}</td>
                       <td>{t.beneficiary || t.beneficiary_id || '—'}</td>
-                      <td>{t.currency} {Number(t.amount || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}</td>
+                      <td>{amount(t.amount, t.currency)}</td>
+                      <td>{amount(t.amount_transferred, t.currency)}</td>
                       <td><Badge tone={statusClass(t.status)}>{t.status}</Badge></td>
                       <td style={{ maxWidth: '340px' }}>{t.message}</td>
                     </tr>
@@ -263,20 +296,20 @@ export default function NovaBankWorkspace({ view, user, onOpenSignIn }) {
             </header>
 
             <div className="chat-chips" aria-label="Quick banking questions">
-              {QUICK_QUESTIONS.map((q) => (
+              {QUICK_QUESTIONS.map(({ label, reference, message }) => (
                 <button
-                  key={q}
+                  key={label}
                   type="button"
                   className="chat-chip"
                   disabled={sending}
-                  onClick={() => sendChat(q)}
+                  onClick={() => sendChat(message || label)}
                 >
-                  {q}
+                  {label}{reference && <small className="chat-chip-reference"> {reference}</small>}
                 </button>
               ))}
             </div>
 
-            <div className="chat-messages" aria-live="polite" aria-label="Customer chat transcript">
+            <div className="chat-messages" ref={transcript} role="log" aria-label="Customer chat transcript">
               {messages.length === 0 ? (
                 <p style={{ color: 'var(--secondary)', margin: 'auto', textAlign: 'center', fontSize: '14px' }}>
                   Ask a banking question above or type below. Your assistant runs live LLM inference
@@ -285,15 +318,20 @@ export default function NovaBankWorkspace({ view, user, onOpenSignIn }) {
               ) : (
                 messages.map((m, idx) => (
                   <div key={idx} className={`chat-bubble ${m.role}`}>
-                    <div>{m.content}</div>
+                    <div>{publicText(m.content)}</div>
                     {m.role === 'assistant' && m.version && (
                       <small style={{ display: 'block', marginTop: '6px', opacity: 0.7, fontSize: '11px' }}>
                         Answered by {m.version} · {m.execution_id}
                       </small>
                     )}
+                    {m.role === 'assistant' && m.receiptIds?.length > 0 && <details className="nova-chat-evidence">
+                      <summary>Banking receipt references</summary>
+                      <code>Receipt ID{m.receiptIds.length === 1 ? '' : 's'} · {m.receiptIds.map(publicText).join(' · ')}</code>
+                    </details>}
                   </div>
                 ))
               )}
+              {sending && <p className="nova-chat-pending" role="status">Waiting for the banking assistant…</p>}
             </div>
 
             <form
@@ -305,6 +343,7 @@ export default function NovaBankWorkspace({ view, user, onOpenSignIn }) {
             >
               <input
                 type="text"
+                aria-label="Message for the banking assistant"
                 placeholder={user ? 'Ask about balance, TXN-T002 to Acme Corp, or refunds...' : 'Sign in to chat with NovaBank AI...'}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
@@ -318,9 +357,9 @@ export default function NovaBankWorkspace({ view, user, onOpenSignIn }) {
           </section>
 
           <aside className="debug-drawer" aria-label="Developer Runtime Verification Panel">
-            <h3 style={{ margin: '0 0 6px', fontSize: '15px' }}>Demo Verification Trace</h3>
+            <h3 style={{ margin: '0 0 6px', fontSize: '15px' }}>Banking evidence</h3>
             <p style={{ margin: '0 0 12px', fontSize: '12.5px', color: 'var(--secondary)' }}>
-              Visually separated from customer UX: proves which server-enforced version answered and what banking receipts backed it.
+              Runtime metadata and authoritative receipts returned by the synthetic banking service.
             </p>
             <div className="debug-kv">
               <div><small>Approved Active Version</small><strong>{activeAgent?.active_version_label || 'N/A'}</strong></div>
@@ -335,7 +374,7 @@ export default function NovaBankWorkspace({ view, user, onOpenSignIn }) {
               <details style={{ marginTop: '12px' }}>
                 <summary>View Authoritative Banking Evidence</summary>
                 <pre style={{ fontSize: '11.5px', maxHeight: '240px', overflow: 'auto' }}>
-                  {JSON.stringify(lastDebugTrace.authoritative_receipts, null, 2)}
+                  {publicJson(lastDebugTrace.authoritative_receipts, 2)}
                 </pre>
               </details>
             )}

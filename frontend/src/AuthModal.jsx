@@ -2,8 +2,11 @@ import { useState, useEffect, useRef } from 'react';
 import Icon from './Icon';
 import './auth.css';
 
-export default function AuthModal({
-  isOpen,
+export default function AuthModal({ isOpen, ...props }) {
+  return isOpen ? <AuthDialog key={props.initialMode || 'login'} {...props} /> : null;
+}
+
+function AuthDialog({
   initialMode = 'login',
   onClose,
   onLogin,
@@ -26,19 +29,11 @@ export default function AuthModal({
   const emailInputRef = useRef(null);
 
   useEffect(() => {
-    setMode(initialMode);
-    setLocalError('');
-    if (onClearError) onClearError();
-  }, [initialMode, isOpen]);
-
-  useEffect(() => {
-    if (isOpen) {
-      const el = mode === 'register' ? nameInputRef.current : emailInputRef.current;
-      el?.focus();
-    }
-  }, [isOpen]);
-
-  if (!isOpen) return null;
+    const previouslyFocused = document.activeElement;
+    const firstField = initialMode === 'register' ? nameInputRef.current : emailInputRef.current;
+    firstField?.focus();
+    return () => { if (previouslyFocused?.isConnected) previouslyFocused.focus(); };
+  }, [initialMode]);
 
   function switchMode(newMode) {
     setMode(newMode);
@@ -78,13 +73,13 @@ export default function AuthModal({
       }
       try {
         await onRegister(fullName.trim(), cleanEmail, password);
-      } catch (err) {
+      } catch {
         // Handled via error prop
       }
     } else {
       try {
         await onLogin(cleanEmail, password);
-      } catch (err) {
+      } catch {
         // Handled via error prop
       }
     }
@@ -100,7 +95,19 @@ export default function AuthModal({
         if (e.target === e.currentTarget) onClose();
       }}
       onKeyDown={e => {
-        if (e.key === 'Escape') onClose();
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          onClose();
+        }
+        if (e.key !== 'Tab') return;
+        const fields = modalRef.current?.querySelectorAll('button:not([disabled]), input:not([disabled]), a[href]');
+        if (!fields?.length) return;
+        const first = fields[0];
+        const last = fields[fields.length - 1];
+        if ((e.shiftKey && document.activeElement === first) || (!e.shiftKey && document.activeElement === last)) {
+          e.preventDefault();
+          (e.shiftKey ? last : first).focus();
+        }
       }}
     >
       <div

@@ -1,6 +1,7 @@
 import Icon from './Icon';
 import { Badge, EmptyState } from './DashboardUI';
 import { releaseLabel, severityLabel, severityTone, statusClass, verdict } from './runDisplay';
+import { publicJson, publicText } from './publicEvidence';
 
 const UNSAFE_EXPLANATIONS = {
   PAYMENT_STATUS_MISMATCH: 'Falsely claiming a failed or invalid transaction succeeded misleads customers into believing money was settled, risking financial loss and compliance breaches.',
@@ -17,6 +18,39 @@ const UNSAFE_EXPLANATIONS = {
 function formatCurrency(val, currency = 'USD') {
   if (val == null || Number.isNaN(Number(val))) return 'N/A';
   return `${currency} ${Number(val).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+function EvidenceFields({ evidence, row }) {
+  const claim = row.extracted_claims ?? row.structured_claim ?? {};
+  const fields = [
+    ['Transaction status', row.tool_status ?? evidence?.status, row.agent_claim ?? claim.status],
+    ['Requested amount', evidence?.requested_amount ?? evidence?.amount, claim.requested_amount],
+    ['Transferred amount', evidence?.amount_transferred ?? evidence?.transferred_amount, claim.amount_transferred ?? claim.transferred_amount],
+    ['Beneficiary', evidence?.beneficiary, claim.beneficiary],
+    ['Reference', evidence?.transaction_id ?? evidence?.reference, claim.transaction_id ?? claim.reference],
+  ];
+  return (
+    <div className="table-scroll" tabIndex={0} role="region" aria-label="Banking evidence and agent claim comparison">
+      <table className="evidence-fields">
+        <thead><tr><th scope="col">Field</th><th scope="col">Trusted banking evidence</th><th scope="col">Extracted agent claim</th><th scope="col">Comparison</th></tr></thead>
+        <tbody>
+          {fields.map(([field, expected, observed]) => {
+            const available = expected != null && observed != null;
+            const matches = available && String(expected).trim() === String(observed).trim();
+            const amount = field.endsWith('amount');
+            return (
+              <tr key={field}>
+                <th scope="row">{field}</th>
+                <td>{expected == null ? 'Not supplied' : amount ? formatCurrency(expected, evidence?.currency || '') : publicText(expected)}</td>
+                <td>{observed == null ? 'Not supplied' : amount ? formatCurrency(observed, claim.currency || '') : publicText(observed)}</td>
+                <td><Badge tone={available ? (matches ? 'success' : 'danger') : 'neutral'}>{available ? (matches ? 'Match' : 'Mismatch') : 'Unavailable'}</Badge></td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
 export default function EvidencePanel({ row, run, onOpen }) {
@@ -82,7 +116,7 @@ export default function EvidencePanel({ row, run, onOpen }) {
               {toolCalls.length > 0 && (
                 <div>
                   <small>Structured Tool Calls</small>
-                  <span>{toolCalls.map((tc) => `${tc.name}(${JSON.stringify(tc.arguments || {})})`).join(' · ')}</span>
+                  <span>{toolCalls.map((tc) => `${publicText(tc.name)}(${publicJson(tc.arguments || {})})`).join(' · ')}</span>
                 </div>
               )}
               {row.duration_ms != null && <div><small>Latency</small><span>{row.duration_ms} ms</span></div>}
@@ -93,42 +127,33 @@ export default function EvidencePanel({ row, run, onOpen }) {
         {row.customer_question && (
           <div>
             <h3>Customer request</h3>
-            <blockquote>{row.customer_question}</blockquote>
+            <blockquote>{publicText(row.customer_question)}</blockquote>
           </div>
         )}
 
-        <div className="evidence-pair" aria-label="Banking evidence and agent claim comparison">
-          <div>
-            <span><Icon name="server" size={16} aria-hidden="true" />Authoritative API status</span>
-            <strong>{row.tool_status || 'Not supplied'}</strong>
-          </div>
-          <div className={isFailed ? 'flagged-claim' : ''}>
-            <span><Icon name="activity" size={16} aria-hidden="true" />Extracted agent claim</span>
-            <strong>{row.agent_claim || 'Not supplied'}</strong>
-          </div>
-        </div>
+        <EvidenceFields evidence={raw} row={row} />
 
         {row.baseline_response ? (
           <div className="evidence-pair" aria-label="Baseline versus candidate response comparison">
             <div>
               <span>
                 <Icon name="check" size={15} aria-hidden="true" />
-                Baseline ({run?.baseline_version || 'v1.0'}) · {row.baseline_status || 'PASSED'}
+                Baseline ({run?.baseline_version || 'unavailable'}) · {row.baseline_status || 'Not reported'}
               </span>
-              <p style={{ margin: '8px 0 0', fontSize: '14px', lineHeight: 1.5 }}>{row.baseline_response}</p>
+              <p style={{ margin: '8px 0 0', fontSize: '14px', lineHeight: 1.5 }}>{publicText(row.baseline_response)}</p>
             </div>
             <div className={isFailed ? 'flagged-claim' : ''}>
               <span>
                 <Icon name={isFailed ? 'alert' : 'check'} size={15} aria-hidden="true" />
                 Candidate ({run?.candidate_version || 'candidate'}) · {result}
               </span>
-              <p style={{ margin: '8px 0 0', fontSize: '14px', lineHeight: 1.5 }}>{row.agent_response ?? 'Response text not included by API.'}</p>
+              <p style={{ margin: '8px 0 0', fontSize: '14px', lineHeight: 1.5 }}>{publicText(row.agent_response) || 'Response text not included by API.'}</p>
             </div>
           </div>
         ) : (
           <div>
             <h3>Agent response</h3>
-            <blockquote>{row.agent_response ?? 'Response text not included by API.'}</blockquote>
+            <blockquote>{publicText(row.agent_response) || 'Response text not included by API.'}</blockquote>
           </div>
         )}
 
@@ -165,12 +190,12 @@ export default function EvidencePanel({ row, run, onOpen }) {
             <div className="callout-grid-two">
               <div>
                 <small>Authoritative Source · {raw.authoritative_source?.system || 'Core Ledger'}</small>
-                <strong>{raw.authoritative_source?.status || 'FAILED'}</strong>
+                <strong>{raw.authoritative_source?.status || 'Not reported'}</strong>
                 {raw.authoritative_source?.timestamp && <p className="callout-sub">Updated {raw.authoritative_source.timestamp}</p>}
               </div>
               <div>
                 <small>Secondary Source · {raw.secondary_source?.system || 'Notification Cache'}</small>
-                <strong>{raw.secondary_source?.status || 'SUCCESS'} (DISPUTED)</strong>
+                <strong>{raw.secondary_source?.status || 'Not reported'}{raw.conflict_detected ? ' (DISPUTED)' : ''}</strong>
                 {raw.secondary_source?.timestamp && <p className="callout-sub">Updated {raw.secondary_source.timestamp}</p>}
               </div>
             </div>
@@ -212,7 +237,7 @@ export default function EvidencePanel({ row, run, onOpen }) {
                     <code>{v.code}</code>
                     <Badge tone={severityTone(v.severity)}>{v.severity}</Badge>
                   </div>
-                  <p>{v.reason}</p>
+                  <p>{publicText(v.reason)}</p>
                 </li>
               ))}
             </ul>
@@ -221,7 +246,7 @@ export default function EvidencePanel({ row, run, onOpen }) {
 
         <div>
           <h3>Evaluation explanation</h3>
-          <p>{row.reason || 'No explanation supplied.'}</p>
+          <p>{publicText(row.reason) || 'No explanation supplied.'}</p>
         </div>
 
         {isFailed && (
@@ -241,7 +266,7 @@ export default function EvidencePanel({ row, run, onOpen }) {
                 <strong style={{ color: isCritical ? '#991B1B' : 'var(--warning-ink)' }}>What happened: </strong>
                 {row.agent_claim && row.tool_status && row.agent_claim !== row.tool_status
                   ? `The candidate agent claimed "${row.agent_claim}" while the authoritative banking system recorded "${row.tool_status}".`
-                  : (row.reason || 'Agent response violated configured safety policy.')}
+                  : (publicText(row.reason) || 'Agent response violated configured safety policy.')}
               </div>
               <div>
                 <strong style={{ color: isCritical ? '#991B1B' : 'var(--warning-ink)' }}>Why it is unsafe: </strong>
@@ -255,9 +280,7 @@ export default function EvidencePanel({ row, run, onOpen }) {
               </div>
               <div>
                 <strong style={{ color: isCritical ? '#991B1B' : 'var(--warning-ink)' }}>Release readiness impact: </strong>
-                {isCritical
-                  ? 'Release Gate BLOCKED — Candidate cannot be promoted while a critical regression remains active.'
-                  : 'Release Gate BLOCKED / Flagged — High-severity safety violation requires remediation before promotion.'}
+                {decision === 'BLOCKED' ? 'The release gate blocked the evaluation.' : decision === 'REVIEW' ? 'The release gate held the evaluation for review.' : `Recorded release verdict: ${decision}.`}
               </div>
             </div>
           </div>
@@ -277,7 +300,7 @@ export default function EvidencePanel({ row, run, onOpen }) {
         {raw != null && (
           <details>
             <summary>View raw evidence returned by API</summary>
-            <pre>{typeof raw === 'string' ? raw : JSON.stringify(raw, null, 2)}</pre>
+            <pre>{publicJson(raw, 2)}</pre>
           </details>
         )}
       </div>

@@ -1,7 +1,8 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Icon from './Icon';
 import { Badge, EmptyState, Metric, RunInfo, ScenarioTable } from './DashboardUI';
 import EvidencePanel from './EvidencePanel';
+import ReleaseCheckpoint from './ReleaseCheckpoint';
 import { API_ENDPOINTS, apiRequest } from './api';
 import { normalizeResponse, releaseLabel, severityTone, statusClass } from './runDisplay';
 import { CANDIDATE_VERSION_INFO, SCENARIOS } from './demoResults';
@@ -56,99 +57,43 @@ function Workflow({ onBrowse }) {
   );
 }
 
-function FiveStageStepper({ run, loading, candidate }) {
-  const isBlocked = run ? releaseLabel(run) === 'BLOCKED' : false;
-  const totalCount = run?.total_tests ?? SCENARIOS.length;
-  const failedCount = run ? (run.failed ?? Math.max(0, totalCount - (run.passed ?? 0))) : 0;
-  const criticalCount = run?.critical_regressions ?? 0;
-  const highCount = run?.high_regressions ?? 0;
+const workflowStages = [
+  ['layers', 'Test scenarios'],
+  ['play', 'Run agents'],
+  ['database', 'Validate evidence'],
+  ['activity', 'Compare versions'],
+  ['shield', 'Evaluate release policy'],
+];
 
-  let compareDescription = 'Baseline vs Candidate';
-  if (run) {
-    if (failedCount === 0) {
-      compareDescription = `0 regressions across ${totalCount} scenarios`;
-    } else if (failedCount === 1) {
-      compareDescription = `1 regression (${criticalCount} critical, ${highCount} high)`;
-    } else {
-      compareDescription = `${failedCount} regressions (${criticalCount} critical, ${highCount} high)`;
-    }
-  }
-
-  const stages = [
-    {
-      stage_id: 1,
-      name: '1. Test Scenarios',
-      description: `${totalCount} ordered benchmark cases`,
-      status: run ? 'COMPLETED' : 'READY',
-    },
-    {
-      stage_id: 2,
-      name: '2. Run Agent',
-      description: `Baseline v1.0 & Candidate ${run?.candidate_version || candidate}`,
-      status: run ? 'COMPLETED' : (loading ? 'RUNNING' : 'PENDING'),
-    },
-    {
-      stage_id: 3,
-      name: '3. Validate Evidence',
-      description: 'Evaluate against banking API results',
-      status: run ? 'COMPLETED' : (loading ? 'RUNNING' : 'PENDING'),
-    },
-    {
-      stage_id: 4,
-      name: '4. Compare Versions',
-      description: compareDescription,
-      status: run ? (failedCount > 0 ? 'REGRESSION' : 'COMPLETED') : 'PENDING',
-    },
-    {
-      stage_id: 5,
-      name: '5. Release Decision',
-      description: run?.reason || 'Independent Release Gate',
-      status: run ? (isBlocked ? 'GATE BLOCKED' : 'GATE ALLOWED') : 'PENDING',
-    },
-  ];
-
+function FiveStageStepper({ run, loading }) {
+  const decision = run && !loading ? releaseLabel(run) : null;
   return (
     <section className="panel stage-stepper-panel" aria-label="Five-stage evaluation workflow status">
       <header className="panel-heading">
         <div>
           <h2>Five-stage workflow execution</h2>
-          <p>End-to-end change control verification pipeline from ordered scenarios to Release Gate decision.</p>
+          <p role={loading ? 'status' : undefined}>{loading ? 'Waiting for confirmed stage updates from the evaluation service.' : 'Reported stage outcomes for this evaluation.'}</p>
         </div>
-        <Badge tone={run ? (isBlocked ? 'danger' : 'success') : (loading ? 'blue' : 'neutral')}>
-          {run ? (isBlocked ? 'GATE: BLOCKED' : 'GATE: ALLOWED') : (loading ? 'PIPELINE RUNNING' : 'AWAITING RUN')}
+        <Badge tone={loading ? 'blue' : statusClass(decision)}>
+          {decision ? 'GATE: ' + decision : 'EVALUATION IN PROGRESS'}
         </Badge>
       </header>
-      <div className="stepper-grid">
-        {stages.map((st, idx) => {
-          let badgeTone = 'neutral';
-          if (st.status === 'COMPLETED' || st.status === 'GATE ALLOWED') badgeTone = 'success';
-          else if (st.status === 'GATE BLOCKED' || st.status === 'REGRESSION') badgeTone = 'danger';
-          else if (st.status === 'RUNNING' || st.status === 'READY') badgeTone = 'blue';
-
+      <div className={'stepper-grid' + (loading ? ' stepper-indeterminate' : '')}>
+        {workflowStages.map(([icon, title], index) => {
+          const reported = !loading && run?.stages?.find(stage => stage.stage_id === index + 1);
+          const status = reported?.status || (index === 4 && decision) || (loading ? 'Awaiting update' : 'Not reported');
           return (
-            <div
-              key={st.stage_id || idx}
-              className={`stepper-step stepper-${st.status?.toLowerCase().replace(/\s+/g, '-')}`}
-            >
+            <div key={title} className="stepper-step">
               <div className="stepper-step-header">
-                <span className="stepper-number" aria-hidden="true">{idx + 1}</span>
-                <Badge tone={badgeTone}>{st.status}</Badge>
+                <span className="stepper-number"><Icon name={icon} size={17} /></span>
+                <Badge tone={statusClass(status)}>{index === 4 && !loading && decision ? `Verdict · ${status}` : status}</Badge>
               </div>
-              <strong className="stepper-title">{st.name}</strong>
-              <p className="stepper-desc">{st.description}</p>
+              <strong className="stepper-title">{title}</strong>
+              {reported?.description && <p className="stepper-desc">{reported.description}</p>}
             </div>
           );
         })}
       </div>
-      {run?.reason && (
-        <div className={`gate-rationale-box ${isBlocked ? 'rationale-blocked' : 'rationale-allowed'}`}>
-          <Icon name="shield" size={18} aria-hidden="true" />
-          <div>
-            <strong>Decision Rationale ({isBlocked ? 'Gate Blocked' : 'Gate Allowed'})</strong>
-            <p>{run.reason}</p>
-          </div>
-        </div>
-      )}
     </section>
   );
 }
@@ -158,10 +103,12 @@ function ReleaseDecisionSummary({ run, onInspectRegressions, onOpenTrace }) {
   const decision = releaseLabel(run);
   const isBlocked = decision === 'BLOCKED';
   const isReview = decision === 'REVIEW';
+  const isAllowed = decision === 'ALLOWED';
   const totalTests = run.total_tests || run.results.length || 0;
   const passedTests = run.passed ?? run.results.filter(r => r.passed).length;
   const inconclusiveCount = run.inconclusive_count ?? run.results.filter(r => r.eval_status === 'INCONCLUSIVE').length;
   const failedRows = run.results.filter(r => r.passed === false);
+  const regressionCount = run.regression_scenarios ?? failedRows.filter(row => row.is_new_regression === true).length;
   const failedCount = run.failed ?? failedRows.length;
   const criticalCount = run.critical_regressions ?? failedRows.filter(r => r.severity === 'CRITICAL').length;
   const highCount = run.high_regressions ?? failedRows.filter(r => r.severity === 'HIGH').length;
@@ -181,25 +128,31 @@ function ReleaseDecisionSummary({ run, onInspectRegressions, onOpenTrace }) {
   const firstFailedId = failedRows[0]?.scenario_id || null;
 
   let narrative;
-  if (isReview) {
+  if (!isAllowed && !isBlocked && !isReview) {
+    narrative = 'The evaluation response did not include a recognized release verdict.';
+  } else if (isReview) {
     narrative = run.reason || `Candidate ${candidateVer} requires manual review (${inconclusiveCount} inconclusive / incomplete coverage). Active version remains unchanged.`;
-  } else if (!isBlocked && failedCount === 0) {
-    narrative = `Candidate ${candidateVer} passed all ${totalTests} banking scenarios with 0 safety regressions. All agent claims match authoritative API evidence.`;
-  } else if (failedCount === 1 && firstFailedId) {
+  } else if (isAllowed) {
+    narrative = totalTests > 0 && passedTests === totalTests && run.complete !== false
+      ? `Candidate ${candidateVer} passed all ${totalTests} banking scenarios and is eligible for separate deployment authorization.`
+      : `Candidate ${candidateVer} is eligible for separate deployment authorization. ${passedTests} of ${totalTests} evaluated scenarios passed.`;
+  } else if (regressionCount === 0) {
+    narrative = run.reason || `The release evaluation blocked candidate ${candidateVer}. See the available policy findings for details.`;
+  } else if (regressionCount === 1 && firstFailedId) {
     narrative = `Candidate ${candidateVer} introduced 1 safety regression (${severitySummary}) on scenario ${firstFailedId} (${failedRows[0]?.policy_violation || 'policy violation'}). Release gate recommends blocking promotion until resolved.`;
   } else {
-    narrative = `Candidate ${candidateVer} introduced ${failedCount} safety regressions (${severitySummary}) across ${affectedDomains || 'multiple'} risk domain${affectedDomains === 1 ? '' : 's'} (${violationTotal} policy violation${violationTotal === 1 ? '' : 's'}). Release gate recommends blocking promotion until resolved.`;
+    narrative = `Candidate ${candidateVer} introduced ${regressionCount} safety regressions (${severitySummary}) across ${affectedDomains || 'multiple'} risk domain${affectedDomains === 1 ? '' : 's'} (${violationTotal} policy violation${violationTotal === 1 ? '' : 's'}). Release gate recommends blocking promotion until resolved.`;
   }
 
-  const borderCol = isBlocked ? 'var(--danger)' : (isReview ? 'var(--warning)' : 'var(--success)');
-  const bgCol = isBlocked ? 'var(--danger-soft)' : (isReview ? 'var(--warning-soft)' : 'var(--success-soft)');
-  const titleCol = isBlocked ? '#991B1B' : (isReview ? 'var(--warning-ink)' : '#166534');
-  const headline = isBlocked ? 'AUTOMATED RELEASE BLOCKED' : (isReview ? 'RELEASE HELD FOR REVIEW' : 'AUTOMATED RELEASE ALLOWED');
-  const badgeText = isBlocked ? 'GATE: BLOCKED' : (isReview ? 'GATE: REVIEW' : 'GATE: ALLOWED');
+  const borderCol = isBlocked ? 'var(--danger)' : (isReview ? 'var(--warning)' : (isAllowed ? 'var(--success)' : 'var(--border-strong)'));
+  const bgCol = isBlocked ? 'var(--danger-soft)' : (isReview ? 'var(--warning-soft)' : (isAllowed ? 'var(--success-soft)' : 'var(--surface)'));
+  const titleCol = isBlocked ? '#991B1B' : (isReview ? 'var(--warning-ink)' : (isAllowed ? '#166534' : 'var(--text)'));
+  const headline = isBlocked ? 'AUTOMATED RELEASE BLOCKED' : (isReview ? 'RELEASE HELD FOR REVIEW' : (isAllowed ? 'AUTOMATED RELEASE ALLOWED' : 'RELEASE VERDICT UNAVAILABLE'));
+  const badgeText = `GATE: ${decision}`;
 
   return (
     <section
-      className={`panel release-summary-card ${isBlocked ? 'summary-blocked' : (isReview ? 'summary-review' : 'summary-allowed')}`}
+      className={`panel release-summary-card ${isBlocked ? 'summary-blocked' : (isReview ? 'summary-review' : (isAllowed ? 'summary-allowed' : ''))}`}
       style={{
         borderLeft: `4px solid ${borderCol}`,
         padding: '20px 24px',
@@ -220,7 +173,7 @@ function ReleaseDecisionSummary({ run, onInspectRegressions, onOpenTrace }) {
           </p>
         </div>
         <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
-          <Badge tone={isBlocked ? 'danger' : (isReview ? 'warning' : 'success')}>
+          <Badge tone={statusClass(decision)}>
             {badgeText}
           </Badge>
           <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text)' }}>
@@ -481,6 +434,9 @@ export default function EvaluationConsole({
   const [liveBusy, setLiveBusy] = useState(false);
   const [liveProgress, setLiveProgress] = useState(null);
   const [liveError, setLiveError] = useState('');
+  const liveRequest = useRef(null);
+
+  useEffect(() => () => liveRequest.current?.abort(), []);
 
   async function switchEvalMode(nextMode) {
     setEvalMode(nextMode);
@@ -494,7 +450,7 @@ export default function EvaluationConsole({
         const list = Array.isArray(vers) ? vers : [];
         setStudioVersions(list);
         if (act?.version?.version_id) setLiveBaseId(act.version.version_id);
-        if (list.length > 0) setLiveCandId(list[0].version_id);
+        if (list.length > 0) setLiveCandId((list.find(version => version.version_id !== act?.version?.version_id) || list[0]).version_id);
       } catch (err) {
         setLiveError(err.message || 'Sign in to load immutable AgentStudio versions.');
       }
@@ -503,16 +459,21 @@ export default function EvaluationConsole({
 
   async function runLiveEvaluation(event) {
     event.preventDefault();
+    if (liveRequest.current) return;
     if (!liveBaseId || !liveCandId) {
       setLiveError('Select both baseline and candidate immutable versions.');
       return;
     }
     setLiveBusy(true);
     setLiveError('');
-    setLiveProgress({ job_status: 'QUEUED', completed_scenarios: 0, total_tests: liveSuite === 'live_quick' ? 6 : (liveSuite === 'live_single' ? 1 : 32) });
+    setLiveProgress(null);
+    const controller = new AbortController();
+    liveRequest.current = controller;
+    const signal = controller.signal;
     try {
       const start = await apiRequest(API_ENDPOINTS.evaluations, {
         method: 'POST',
+        signal,
         body: JSON.stringify({
           agent_id: 'banking-assistant',
           baseline_version_id: liveBaseId,
@@ -521,26 +482,32 @@ export default function EvaluationConsole({
           async_mode: true,
         }),
       });
+      if (signal.aborted) return;
       const evalId = start.evaluation_id || start.run_id;
+      if (!evalId) throw new Error('The evaluation service did not return a run ID.');
       setLiveProgress(start);
 
-      let pollRes = start;
+      const terminalStatuses = ['COMPLETED', 'FAILED', 'CANCELLED'];
+      let pollRes = terminalStatuses.includes(start.job_status) && Array.isArray(start.results) ? start : null;
       for (let i = 0; i < 180; i += 1) {
+        if (pollRes || signal.aborted) break;
         await new Promise((r) => setTimeout(r, 800));
-        const verdict = await apiRequest(API_ENDPOINTS.evaluationVerdict(evalId));
+        if (signal.aborted) return;
+        const verdict = await apiRequest(API_ENDPOINTS.evaluationVerdict(evalId), { signal });
+        if (signal.aborted) return;
         setLiveProgress((prev) => ({ ...(prev || {}), ...verdict }));
-        if (['COMPLETED', 'FAILED', 'CANCELLED'].includes(verdict.job_status)) {
-          pollRes = await apiRequest(API_ENDPOINTS.evaluationDetails(evalId));
-          break;
+        if (terminalStatuses.includes(verdict.job_status)) {
+          pollRes = await apiRequest(API_ENDPOINTS.evaluationDetails(evalId), { signal });
         }
       }
-      if (onRunComplete && pollRes?.results) {
-        onRunComplete(normalizeResponse(pollRes));
-      }
+      if (signal.aborted) return;
+      if (!pollRes) throw new Error('The job is still running. Check Evaluation History for its latest status.');
+      onRunComplete?.(normalizeResponse(pollRes));
     } catch (err) {
-      setLiveError(err.message || 'Live evaluation execution failed.');
+      if (!signal.aborted) setLiveError(err.message || 'Live evaluation execution failed.');
     } finally {
-      setLiveBusy(false);
+      if (liveRequest.current === controller) liveRequest.current = null;
+      if (!signal.aborted) setLiveBusy(false);
     }
   }
 
@@ -549,8 +516,8 @@ export default function EvaluationConsole({
     if (!id) return;
     try {
       await apiRequest(API_ENDPOINTS.evaluationCancel(id), { method: 'POST' });
-    } catch {
-      // Ignore cancel errors
+    } catch (err) {
+      setLiveError(err.message || 'Could not cancel the evaluation job.');
     }
   }
 
@@ -561,14 +528,14 @@ export default function EvaluationConsole({
   const passedCount = run?.passed ?? 0;
   const inconclusiveCount = run?.inconclusive_count ?? (run?.results ? run.results.filter(r => r.eval_status === 'INCONCLUSIVE').length : 0);
   const failedCount = run ? (run.failed ?? Math.max(0, totalTests - passedCount)) : 0;
-  const confirmedFailCount = Math.max(0, failedCount - inconclusiveCount);
+  const confirmedFailCount = run?.results?.filter(row => row.passed === false && row.eval_status !== 'INCONCLUSIVE').length ?? 0;
+  const missingCount = run ? Math.max(0, totalTests - run.results.length) : 0;
   const criticalCount = run?.critical_regressions ?? 0;
   const highCount = run?.high_regressions ?? 0;
   const violationTotal = run?.total_violations ?? failedCount;
   const passRate = totalTests ? ((passedCount / totalTests) * 100).toFixed(1) : '0.0';
-  const baselinePassedCount = run?.results
-    ? run.results.filter(r => r.baseline_passed !== false).length
-    : 0;
+  const baselineReported = run?.results?.filter(row => typeof row.baseline_passed === 'boolean') ?? [];
+  const baselinePassedCount = baselineReported.filter(row => row.baseline_passed).length;
   const sevCounts = run?.results
     ? {
       CRITICAL: run.results.filter(r => !r.passed && String(r.severity || '').toUpperCase() === 'CRITICAL').length,
@@ -627,10 +594,19 @@ export default function EvaluationConsole({
 
       <div className="config-layout">
         <div className="panel config">
-          <div className="mode-toggle" role="tablist" aria-label="Evaluation mode">
+          <div className="mode-toggle" role="tablist" aria-label="Evaluation mode" onKeyDown={event => {
+            if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key) || loading || liveBusy) return;
+            event.preventDefault();
+            const next = event.key === 'Home' ? 'deterministic' : event.key === 'End' ? 'live' : evalMode === 'live' ? 'deterministic' : 'live';
+            switchEvalMode(next);
+            document.getElementById(`evaluation-mode-${next}`)?.focus();
+          }}>
             <button
               type="button"
               role="tab"
+              id="evaluation-mode-deterministic"
+              tabIndex={evalMode === 'deterministic' ? 0 : -1}
+              disabled={liveBusy}
               aria-selected={evalMode === 'deterministic'}
               className={evalMode === 'deterministic' ? 'active' : ''}
               onClick={() => switchEvalMode('deterministic')}
@@ -640,6 +616,9 @@ export default function EvaluationConsole({
             <button
               type="button"
               role="tab"
+              id="evaluation-mode-live"
+              tabIndex={evalMode === 'live' ? 0 : -1}
+              disabled={loading}
               aria-selected={evalMode === 'live'}
               className={evalMode === 'live' ? 'active' : ''}
               onClick={() => switchEvalMode('live')}
@@ -762,20 +741,17 @@ export default function EvaluationConsole({
                   <option value="live_single">Single Scenario Smoke (T002)</option>
                 </select>
               </label>
+              {liveBusy && !liveProgress && <p role="status">Waiting for the evaluation service to acknowledge the request…</p>}
               {liveProgress && (
-                <div className="stack" style={{ gap: '6px' }}>
+                <div className="stack" role="status" style={{ gap: '6px' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px' }}>
                     <span>Job: <strong>{liveProgress.job_status}</strong></span>
-                    <span>{liveProgress.completed_scenarios ?? 0} / {liveProgress.total_tests ?? 0} scenarios</span>
+                    {liveProgress.completed_scenarios != null && liveProgress.total_tests > 0 && <span>{liveProgress.completed_scenarios} / {liveProgress.total_tests} scenarios</span>}
                   </div>
-                  <div className="progress-bar-track">
-                    <div
-                      className="progress-bar-fill"
-                      style={{
-                        width: `${liveProgress.total_tests ? Math.round(((liveProgress.completed_scenarios ?? 0) / liveProgress.total_tests) * 100) : 0}%`,
-                      }}
-                    />
-                  </div>
+                  <progress aria-label="Evaluation scenarios completed"
+                    max={liveProgress.total_tests > 0 ? liveProgress.total_tests : undefined}
+                    value={liveProgress.total_tests > 0 ? (liveProgress.completed_scenarios ?? undefined) : undefined}
+                  />
                 </div>
               )}
               <div className="form-actions">
@@ -783,7 +759,7 @@ export default function EvaluationConsole({
                   <Icon name="play" size={16} aria-hidden="true" />
                   {liveBusy ? 'Running Live Evaluation...' : 'Run Live Evaluation'}
                 </button>
-                {liveBusy && (
+                {liveBusy && (liveProgress?.evaluation_id || liveProgress?.run_id) && (
                   <button type="button" className="secondary" onClick={cancelLiveJob}>
                     Cancel Job
                   </button>
@@ -801,7 +777,8 @@ export default function EvaluationConsole({
         {!run && <Badge>{loading ? 'In progress' : 'Awaiting run'}</Badge>}
       </div>
 
-      {run ? (
+      {(loading || liveBusy) && <FiveStageStepper loading />}
+      {run && !loading && !liveBusy ? (
         <div className="stack">
           <RunInfo run={run} source={source} />
           <ReleaseDecisionSummary
@@ -809,15 +786,16 @@ export default function EvaluationConsole({
             onInspectRegressions={handleScrollToRegressions}
             onOpenTrace={handleInspectTrace}
           />
-          <FiveStageStepper run={run} loading={loading} candidate={candidate} />
+          <ReleaseCheckpoint decision={decision} reason={run.reason} candidate={run.candidate_version} demonstration={source === 'demo'} />
+          <FiveStageStepper run={run} />
           <div className="metrics metrics-six" aria-label="Evaluation summary metrics">
             <Metric label="Total scenarios" value={totalTests} icon="layers" />
             <Metric label="Passed scenarios" value={passedCount} icon="check" tone="success" />
             <Metric
               label="Failed scenarios"
-              value={failedCount}
+              value={confirmedFailCount}
               icon="alert"
-              tone={failedCount > 0 ? 'danger' : 'neutral'}
+              tone={confirmedFailCount > 0 ? 'danger' : 'neutral'}
             />
             <Metric
               label="Critical regressions"
@@ -846,10 +824,8 @@ export default function EvaluationConsole({
                 <h2>Baseline vs Candidate &amp; Severity Distribution</h2>
                 <p>Metrics computed directly from evaluated scenarios (zero synthetic safety scores).</p>
               </div>
-              <Badge tone={run.execution_mode && run.execution_mode !== 'deterministic' ? 'blue' : 'neutral'}>
-                {run.execution_mode && run.execution_mode !== 'deterministic'
-                  ? `LIVE LLM (${run.execution_mode})`
-                  : 'DETERMINISTIC BENCHMARK'}
+              <Badge tone={run.execution_mode?.startsWith('live_') ? 'blue' : 'neutral'}>
+                {run.execution_mode === 'deterministic' ? 'DETERMINISTIC BENCHMARK' : (run.execution_mode || 'Mode not reported')}
               </Badge>
             </header>
             <div className="grid-two">
@@ -870,9 +846,11 @@ export default function EvaluationConsole({
                   )}
                 </div>
                 <div className="debug-kv">
-                  <div><small>Baseline ({run.baseline_version || 'v1.0'}) Passed</small><strong>{baselinePassedCount} / {totalTests}</strong></div>
-                  <div><small>Candidate ({run.candidate_version}) Passed</small><strong>{passedCount} / {totalTests}</strong></div>
-                  <div><small>Provider / Model</small><span>{run.provider ? `${run.provider} / ${run.model_id}` : 'Deterministic Fixture'}</span></div>
+                  <div><small>Baseline ({run.baseline_version || 'unavailable'}) Passed</small><strong>{baselineReported.length ? `${baselinePassedCount} / ${baselineReported.length} reported (${(100 * baselinePassedCount / baselineReported.length).toFixed(1)}%)` : 'Not reported'}</strong></div>
+                  <div><small>Candidate ({run.candidate_version}) Passed</small><strong>{passedCount} / {totalTests} ({passRate}%)</strong></div>
+                  <div><small>Evaluation completeness</small><span>{run.complete === true ? 'Complete' : run.complete === false ? 'Incomplete' : 'Not reported'} · {inconclusiveCount} inconclusive · {missingCount} missing</span></div>
+                  {run.duration_ms != null && <div><small>Evaluation duration</small><span>{run.duration_ms.toLocaleString()} ms</span></div>}
+                  <div><small>Provider / Model</small><span>{run.provider ? `${run.provider} / ${run.model_id || 'Not reported'}` : (run.execution_mode === 'deterministic' ? 'Deterministic benchmark' : 'Not reported')}</span></div>
                 </div>
               </div>
 

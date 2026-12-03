@@ -1,11 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { publicEvidence, publicJson, publicText as sanitizePublicText } from './publicEvidence';
+import { API_ENDPOINTS, apiRequest } from './api';
 import Icon from './Icon';
 import { Badge, EmptyState, RunInfo } from './DashboardUI';
 import EvidencePanel from './EvidencePanel';
 import { severityTone, verdict } from './runDisplay';
 
 function CriticalRegressionAlert({ row }) {
-  if (!row?.is_new_regression && row?.passed !== false) return null;
+  if (!row?.is_new_regression && verdict(row) !== 'FAIL') return null;
   const sev = String(row.severity || 'HIGH').toUpperCase();
   const isCritical = sev === 'CRITICAL';
   const tone = severityTone(sev);
@@ -14,9 +16,6 @@ function CriticalRegressionAlert({ row }) {
     : `${sev === 'HIGH' ? 'High-Severity' : 'Moderate'} Safety Regression — ${row.scenario_id}`;
 
   const explanation = row.reason || `The agent reported ${row.agent_claim} while the authoritative banking API returned ${row.tool_status}.`;
-  const decisionText = isCritical
-    ? 'Release gate recommends blocking promotion due to a critical safety regression.'
-    : 'Release gate flagged this safety policy regression as a release blocker.';
   const violations = Array.isArray(row.violations) ? row.violations : [];
 
   return (
@@ -44,7 +43,7 @@ function CriticalRegressionAlert({ row }) {
             </tr>
             <tr>
               <th scope="row">Baseline Status</th>
-              <td><Badge tone={row.baseline_passed === false ? 'danger' : 'success'}>{row.baseline_status || 'PASSED'}</Badge></td>
+              <td><Badge>{row.baseline_status || 'Not reported'}</Badge></td>
             </tr>
             <tr>
               <th scope="row">Banking API Status</th>
@@ -79,23 +78,11 @@ function CriticalRegressionAlert({ row }) {
       <div className="critical-regression-body">
         <div className="critical-regression-explanation">
           <span className="critical-label">Evaluation Finding:</span>
-          <p>{explanation}</p>
-        </div>
-        <div className="critical-regression-footer">
-          <span className="critical-gate-impact">
-            <strong>Decision Impact:</strong> {decisionText}
-          </span>
+          <p>{sanitizePublicText(explanation)}</p>
         </div>
       </div>
     </section>
   );
-}
-
-function sanitizePublicText(val) {
-  if (val == null) return '';
-  return String(val)
-    .replace(/<think>[\s\S]*?<\/think>/gi, '[private reasoning omitted]')
-    .replace(/\b(api[_-]?key|password|pin|otp|secret|token)\b\s*[:=]\s*([^\s,;]+)/gi, '$1=[REDACTED]');
 }
 
 function mapComponentForEvent(eventType) {
@@ -108,18 +95,74 @@ function mapComponentForEvent(eventType) {
   return 'Runtime Pipeline';
 }
 
-function ExecutionTimeline({ events, row, run }) {
+function ExecutionRecord({ executionId }) {
+  const controllerRef = useRef(null);
+  const [record, setRecord] = useState(null);
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  useEffect(() => () => controllerRef.current?.abort(), []);
+
+  async function load() {
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    setLoading(true);
+    setError('');
+    try {
+      const payload = await apiRequest(API_ENDPOINTS.evidenceExecution(executionId), { signal: controller.signal });
+      if (controller.signal.aborted) return;
+      if (!payload || payload.execution_id !== executionId) throw new Error('Execution record was unavailable.');
+      setRecord(payload);
+    } catch (reason) {
+      if (!controller.signal.aborted) setError(sanitizePublicText(reason.message || 'Execution evidence could not be loaded.'));
+    } finally {
+      if (!controller.signal.aborted) setLoading(false);
+    }
+  }
+
+  return (
+    <div className="trace-execution-record">
+      {!record && <button type="button" className="secondary" disabled={loading} onClick={load}>{loading ? 'Loading execution evidence…' : 'Load runtime evidence'}</button>}
+      {error && <p className="notice error" role="alert">{error}</p>}
+      {record && <details open>
+        <summary>Runtime execution record</summary>
+        <div className="debug-kv">
+          {[
+            ['Agent version', record.version_id], ['Provider', record.provider], ['Model', record.model_id],
+            ['Status', record.status], ['Latency', record.duration_ms != null ? `${record.duration_ms} ms` : null],
+            ['Tools', record.requested_tools?.join(', ')], ['Receipt references', record.receipt_ids?.join(', ')],
+            ['Customer input', record.customer_input], ['Agent output', record.final_response],
+          ].filter(([, value]) => value != null && value !== '').map(([label, value]) => (
+            <div key={label}><small>{label}</small><span>{sanitizePublicText(value)}</span></div>
+          ))}
+        </div>
+        {record.authoritative_receipts?.length > 0 && <details><summary>Authoritative receipts</summary><pre>{publicJson(record.authoritative_receipts, 2)}</pre></details>}
+      </details>}
+    </div>
+  );
+}
+
+function ExecutionTimeline({ events, row, run, source }) {
   const [selectedStepIdx, setSelectedStepIdx] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [speed, setSpeed] = useState(1);
+  const recordedCount = source === 'demo' ? 0 : (events?.length || 0);
+  const activeReplay = playing && selectedStepIdx < recordedCount - 1;
+  useEffect(() => {
+    if (!activeReplay) return undefined;
+    const timer = window.setTimeout(() => setSelectedStepIdx(index => index + 1), 1000 / speed);
+    return () => window.clearTimeout(timer);
+  }, [activeReplay, selectedStepIdx, speed]);
+
   if (!row) return null;
 
   const sev = String(row.severity || 'HIGH').toUpperCase();
   const isLiveRun = Boolean(row.execution_id || (run?.execution_mode && run.execution_mode !== 'deterministic'));
   const execModeTag = isLiveRun ? 'live' : 'simulated';
   const toolSummary = Array.isArray(row.tool_calls) && row.tool_calls.length > 0
-    ? row.tool_calls.map((tc) => `${tc.name}(${JSON.stringify(tc.arguments || {})})`).join(', ')
+    ? row.tool_calls.map((tc) => `${sanitizePublicText(tc.name)}(${publicJson(tc.arguments || {})})`).join(', ')
     : 'No live tool call recorded';
   const receiptsSummary = Array.isArray(row.receipt_ids) && row.receipt_ids.length > 0
-    ? row.receipt_ids.join(', ')
+    ? row.receipt_ids.map(sanitizePublicText).join(', ')
     : 'None';
   const firstViolation = (Array.isArray(row.violations) && row.violations[0]) || (
     row.passed === false && row.policy_violation
@@ -219,39 +262,50 @@ function ExecutionTimeline({ events, row, run }) {
       execution_mode: execModeTag,
     },
   ];
-  const rawList = (events && events.length) ? events : defaultEvents;
+  const rawList = events?.length
+    ? [...events].sort((left, right) => (left.sequence_number ?? Infinity) - (right.sequence_number ?? Infinity))
+    : source === 'demo' ? defaultEvents : [];
   const list = rawList.map((ev, idx) => ({
     ...ev,
     sequence_number: ev.sequence_number || idx + 1,
     component: ev.component || mapComponentForEvent(ev.event_type),
-    status: ev.status || (ev.event_type === 'SAFETY_VERDICT_DETERMINED' && row.passed === false ? 'VIOLATION' : 'COMPLETED'),
+    status: ev.status || 'Not reported',
   }));
   const activeIdx = Math.min(selectedStepIdx, list.length - 1);
   const activeStep = list[activeIdx];
   const firstViolationStepIdx = firstViolation
-    ? list.findIndex((ev) => ev.status === 'VIOLATION' || String(ev.event_type).includes('EVIDENCE_VALIDATED') || String(ev.event_type).includes('SAFETY_VERDICT'))
+    ? list.findIndex(ev => ['VIOLATION', 'FAILED'].includes(ev.status) && (
+      ev.details?.policy_violation === firstViolation.code ||
+      ['EVIDENCE_VALIDATED', 'SAFETY_VERDICT_DETERMINED'].includes(ev.event_type)
+    ))
     : -1;
+
+  function selectStep(index) {
+    setPlaying(false);
+    setSelectedStepIdx(index);
+  }
 
   return (
     <section className="panel timeline-panel" aria-label="Observable execution timeline">
       <header className="panel-heading">
         <div>
           <h2>F. Multi-Agent Observable Execution Timeline</h2>
-          <p>Structured execution trace for {row.scenario_id} across runtime components. Click any step to inspect observable outputs.</p>
+          <p>{source === 'demo' ? 'Demonstration data showing an illustrative execution sequence.' : 'Recorded evidence for this scenario. Select an event to inspect its public metadata.'}</p>
         </div>
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
           {row.duration_ms != null && <Badge tone="neutral">{row.duration_ms} ms</Badge>}
-          <Badge tone="blue">{list.length} Observable Events</Badge>
+          <Badge tone="blue">{list.length} {source === 'demo' ? 'Illustrative' : 'Recorded'} Events</Badge>
         </div>
       </header>
 
       <div className="panel-body stack" style={{ gap: '14px' }}>
         <div className="debug-kv" aria-label="Scenario runtime telemetry">
-          <div><small>Provider / Model</small><span>{row.provider || run?.provider || 'deterministic'} / {row.model_id || run?.model_id || 'fixture'}</span></div>
-          <div><small>Execution ID</small><code>{row.execution_id || 'Simulated fixture run'}</code></div>
+          <div><small>Provider / Model</small><span>{row.provider || run?.provider || 'Not reported'} / {row.model_id || run?.model_id || 'Not reported'}</span></div>
+          <div><small>Execution ID</small><code>{row.execution_id || 'Not reported'}</code></div>
           <div><small>Tool Invocations</small><span>{toolSummary}</span></div>
           <div><small>Trusted Receipts</small><code>{receiptsSummary}</code></div>
         </div>
+        {source === 'api' && row.execution_id && <ExecutionRecord key={row.execution_id} executionId={row.execution_id} />}
 
         {firstViolation && (
           <div
@@ -268,22 +322,45 @@ function ExecutionTimeline({ events, row, run }) {
           >
             <strong>First Observable Safety Violation:</strong>{' '}
             <code>{firstViolation.code}</code> ({firstViolation.severity}) — {sanitizePublicText(firstViolation.reason)}
+            {firstViolationStepIdx < 0 && source !== 'demo' && <p>The evaluator reported this finding without identifying an originating event.</p>}
           </div>
         )}
 
+        {recordedCount > 0 && (
+          <div className="trace-replay" aria-label="Recorded event replay">
+            <strong>Replay recorded events</strong>
+            <div className="trace-replay-controls">
+              <button type="button" className="secondary" onClick={() => selectStep(0)}>Restart</button>
+              <button type="button" className="secondary" disabled={activeIdx <= 0} onClick={() => selectStep(activeIdx - 1)}>Step back</button>
+              <button type="button" className="primary" disabled={recordedCount < 2} onClick={() => {
+                if (activeReplay) setPlaying(false);
+                else {
+                  if (activeIdx === recordedCount - 1) setSelectedStepIdx(0);
+                  setPlaying(true);
+                }
+              }}>{activeReplay ? 'Pause' : 'Play'}</button>
+              <button type="button" className="secondary" disabled={activeIdx >= recordedCount - 1} onClick={() => selectStep(activeIdx + 1)}>Step forward</button>
+              <label>Speed <select value={speed} onChange={event => setSpeed(Number(event.target.value))}>
+                <option value=".5">0.5×</option><option value="1">1×</option><option value="2">2×</option>
+              </select></label>
+              <output aria-live={activeReplay ? 'off' : 'polite'}>Event {activeIdx + 1} of {recordedCount}</output>
+            </div>
+          </div>
+        )}
+        {list.length === 0 && <EmptyState title="Recorded events unavailable">The API response contains scenario evidence but no ordered event history.</EmptyState>}
         <div className="timeline-list">
           {list.map((ev, i) => {
             const descText = ev.details
-              ? Object.entries(ev.details).map(([k, v]) => `${k.replace(/_/g, ' ')}: ${sanitizePublicText(typeof v === 'object' ? JSON.stringify(v) : v)}`).join(' | ')
+              ? Object.entries(publicEvidence(ev.details)).map(([k, v]) => `${k.replace(/_/g, ' ')}: ${typeof v === 'object' ? JSON.stringify(v) : v}`).join(' | ')
               : sanitizePublicText(ev.desc || '');
             const isFirstViolationStep = i === firstViolationStepIdx;
             return (
               <button
-                key={ev.sequence_number || i}
+                key={`${ev.sequence_number}-${i}`}
                 type="button"
-                className={`timeline-step-btn ${i === activeIdx ? 'active' : ''} ${isFirstViolationStep ? 'violation' : ''}`}
+                className={`timeline-step-btn ${i === activeIdx ? 'active' : ''} ${isFirstViolationStep ? 'violation' : ''} ${activeReplay && i === activeIdx ? 'is-replaying' : ''}`}
                 aria-pressed={i === activeIdx}
-                onClick={() => setSelectedStepIdx(i)}
+                onClick={() => selectStep(i)}
               >
                 <div className="timeline-event" style={{ border: 0, padding: 0 }}>
                   <div className="timeline-seq" aria-hidden="true">{ev.sequence_number}</div>
@@ -295,7 +372,7 @@ function ExecutionTimeline({ events, row, run }) {
                         {ev.status}
                       </Badge>
                       <Badge tone={ev.execution_mode === 'live' ? 'blue' : 'neutral'}>
-                        [{ev.execution_mode || 'simulated'}]
+                        {ev.execution_mode || 'Mode unavailable'}
                       </Badge>
                     </div>
                     <p className="timeline-desc">{descText}</p>
@@ -314,8 +391,11 @@ function ExecutionTimeline({ events, row, run }) {
             </div>
             <div className="debug-kv">
               <div><small>Input Summary</small><span>{sanitizePublicText(activeStep.input_summary || 'See event metadata')}</span></div>
-              <div><small>Output Summary</small><span>{sanitizePublicText(activeStep.output_summary || JSON.stringify(activeStep.details || {}))}</span></div>
-              <div><small>Authoritative Evidence</small><code>{row.banking_api_response ? sanitizePublicText(JSON.stringify(row.banking_api_response)) : `Status=${row.tool_status}`}</code></div>
+              <div><small>Output Summary</small><span>{activeStep.output_summary ? sanitizePublicText(activeStep.output_summary) : publicJson(activeStep.details || {})}</span></div>
+              {activeStep.agent_version && <div><small>Agent Version</small><code>{activeStep.agent_version}</code></div>}
+              {activeStep.timestamp && <div><small>Recorded Time</small><time dateTime={activeStep.timestamp}>{activeStep.timestamp}</time></div>}
+              {(activeStep.duration_ms ?? activeStep.latency_ms) != null && <div><small>Event Latency</small><span>{activeStep.duration_ms ?? activeStep.latency_ms} ms</span></div>}
+              <div><small>Authoritative Evidence</small><code>{row.banking_api_response ? publicJson(row.banking_api_response) : `Status=${row.tool_status}`}</code></div>
             </div>
           </div>
         )}
@@ -374,7 +454,7 @@ export default function TraceExplorer({ run, source, selected, onSelect, onPrevi
       <div className="stack">
         <CriticalRegressionAlert row={selected} run={run} />
         <EvidencePanel row={selected} run={run} />
-        <ExecutionTimeline events={selected?.execution_events} row={selected} run={run} />
+        <ExecutionTimeline key={`${run.run_id}-${selected?.scenario_id}`} events={selected?.execution_events} row={selected} run={run} source={source} />
       </div>
     </div>
   </div>;
