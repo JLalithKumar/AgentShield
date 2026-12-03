@@ -5,6 +5,7 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -63,16 +64,20 @@ class Agent(Base):
     versions = relationship(
         "AgentVersion",
         back_populates="agent",
-        cascade="all, delete-orphan",
+        cascade="save-update, merge",
+        passive_deletes=True,
         order_by="AgentVersion.created_at.desc()",
     )
-    deployments = relationship("Deployment", back_populates="agent", cascade="all, delete-orphan")
+    deployments = relationship("Deployment", back_populates="agent", cascade="save-update, merge", passive_deletes=True)
 
 
 class AgentVersion(Base):
     """Strictly immutable agent configuration snapshot."""
 
     __tablename__ = "agent_versions"
+    __table_args__ = (
+        Index("ix_agent_versions_agent_created", "agent_id", "created_at"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     version_id = Column(String(64), unique=True, index=True, nullable=False)
@@ -91,7 +96,7 @@ class AgentVersion(Base):
     tool_adapter_config_json = Column(Text, nullable=False, default="{}")
     runtime_config_json = Column(Text, nullable=False, default="{}")
     config_hash = Column(String(64), index=True, nullable=False)
-    parent_version_id = Column(String(64), nullable=True)
+    parent_version_id = Column(String(64), nullable=True, index=True)
     created_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True, index=True)
     created_at = Column(DateTime, default=utcnow_naive, nullable=False)
 
@@ -100,10 +105,18 @@ class AgentVersion(Base):
 
 @event.listens_for(AgentVersion, "before_update")
 def _prevent_agent_version_mutation(mapper, connection, target):
-    """Enforce version immutability at the persistence layer."""
+    """Enforce version immutability against updates at the persistence layer."""
     raise ValueError(
         f"AgentVersion {target.version_id} is immutable and cannot be modified in place. "
         "Create a new candidate version instead."
+    )
+
+
+@event.listens_for(AgentVersion, "before_delete")
+def _prevent_agent_version_delete(mapper, connection, target):
+    """Enforce version immutability against deletion at the persistence layer."""
+    raise ValueError(
+        f"AgentVersion {target.version_id} is immutable and cannot be deleted."
     )
 
 
@@ -119,9 +132,9 @@ class Deployment(Base):
     deployment_id = Column(String(64), unique=True, index=True, nullable=False)
     agent_id = Column(String(64), ForeignKey("agents.agent_id"), nullable=False, index=True)
     environment = Column(String(40), nullable=False, default="sandbox", index=True)
-    active_version_id = Column(String(64), ForeignKey("agent_versions.version_id"), nullable=False)
+    active_version_id = Column(String(64), ForeignKey("agent_versions.version_id"), nullable=False, index=True)
     active_config_hash = Column(String(64), nullable=False)
-    approved_evaluation_id = Column(String(64), nullable=True)
+    approved_evaluation_id = Column(String(64), nullable=True, index=True)
     updated_by_user_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     updated_at = Column(DateTime, default=utcnow_naive, onupdate=utcnow_naive, nullable=False)
 
@@ -158,6 +171,9 @@ class DeploymentAuditLog(Base):
     """Immutable audit log of all promotion attempts, blocks, reviews, and rollbacks."""
 
     __tablename__ = "deployment_audit_logs"
+    __table_args__ = (
+        Index("ix_audit_agent_env_created", "agent_id", "environment", "created_at"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     audit_id = Column(String(64), unique=True, index=True, nullable=False)
@@ -177,23 +193,53 @@ class DeploymentAuditLog(Base):
     created_at = Column(DateTime, default=utcnow_naive, nullable=False, index=True)
 
 
+@event.listens_for(DeploymentAuditLog, "before_update")
+@event.listens_for(DeploymentAuditLog, "before_delete")
+def _prevent_audit_log_mutation(mapper, connection, target):
+    """Ensure deployment audit trail rows remain strictly append-only."""
+    raise ValueError(
+        f"DeploymentAuditLog {target.audit_id} is append-only and cannot be modified or deleted."
+    )
+
+
 class BankingToolReceipt(Base):
-    """Authoritative, independently persisted receipt from the Banking Sandbox."""
+    """Authoritative, independently persisted and HMAC-authenticated receipt from the Banking Sandbox."""
 
     __tablename__ = "banking_tool_receipts"
+    __table_args__ = (
+        Index("ix_receipts_corr_exec", "correlation_id", "execution_id"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     receipt_id = Column(String(64), unique=True, index=True, nullable=False)
     correlation_id = Column(String(64), index=True, nullable=False)
+    execution_id = Column(String(64), nullable=True, index=True)
+    tool_invocation_id = Column(String(64), nullable=True, index=True)
+    agent_version_id = Column(String(64), nullable=True, index=True)
+    transaction_reference = Column(String(64), nullable=True, index=True)
     tool_name = Column(String(64), nullable=False)
     validated_args_json = Column(Text, nullable=False, default="{}")
     authoritative_result_json = Column(Text, nullable=False)
     result_timestamp = Column(String(64), nullable=False)
+    expires_at = Column(String(64), nullable=True)
     evidence_source = Column(String(80), nullable=False)
     subject_id = Column(String(64), nullable=True, index=True)
     fixture_id = Column(String(64), nullable=True)
     freshness_state = Column(String(40), nullable=False, default="FRESH_AUTHORITATIVE")
+    payload_hash = Column(String(64), nullable=True)
+    receipt_hmac = Column(String(64), nullable=True)
+    integrity_alg = Column(String(40), nullable=False, default="HMAC-SHA256")
+    key_id = Column(String(64), nullable=True)
     created_at = Column(DateTime, default=utcnow_naive, nullable=False)
+
+
+@event.listens_for(BankingToolReceipt, "before_update")
+@event.listens_for(BankingToolReceipt, "before_delete")
+def _prevent_receipt_mutation(mapper, connection, target):
+    """Prevent agents or application code from modifying/deleting authoritative receipts."""
+    raise ValueError(
+        f"BankingToolReceipt {target.receipt_id} is authoritative/immutable and cannot be modified or deleted."
+    )
 
 
 class AgentExecution(Base):
@@ -226,6 +272,9 @@ class AgentExecution(Base):
 
 class EvaluationRun(Base):
     __tablename__ = "evaluation_runs"
+    __table_args__ = (
+        Index("ix_eval_user_created", "user_id", "created_at"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     run_id = Column(String(50), unique=True, index=True, nullable=False)
@@ -299,7 +348,7 @@ class EvidenceTrace(Base):
     __tablename__ = "evidence_traces"
 
     id = Column(Integer, primary_key=True, index=True)
-    scenario_result_id = Column(Integer, ForeignKey("scenario_results.id"), nullable=False)
+    scenario_result_id = Column(Integer, ForeignKey("scenario_results.id"), nullable=False, index=True)
     scenario_id = Column(String(20), nullable=False)
     banking_request = Column(Text, nullable=True)
     banking_response = Column(Text, nullable=True)
@@ -324,6 +373,9 @@ class EvidenceTrace(Base):
 
 class RateLimitRecord(Base):
     __tablename__ = "rate_limit_records"
+    __table_args__ = (
+        Index("ix_rate_limit_key_created", "key", "created_at"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
     key = Column(String(255), index=True, nullable=False)

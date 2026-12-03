@@ -1,5 +1,5 @@
 import logging
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import declarative_base, sessionmaker
 from backend.app.core.config import settings
 
@@ -37,6 +37,22 @@ engine = create_engine(
     connect_args=connect_args,
     **engine_kwargs
 )
+
+
+@event.listens_for(engine, "connect")
+def _configure_sqlite_pragmas(dbapi_connection, connection_record):
+    """Enforce foreign-key constraints and crash-safe WAL mode on file-backed SQLite."""
+    if not db_url.startswith("sqlite"):
+        return
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute("PRAGMA foreign_keys=ON;")
+        cursor.execute("PRAGMA busy_timeout=5000;")
+        if ":memory:" not in db_url:
+            cursor.execute("PRAGMA journal_mode=WAL;")
+    finally:
+        cursor.close()
+
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
@@ -90,11 +106,34 @@ _MIGRATION_COLUMNS = {
         ("model_id", "VARCHAR(120)"),
         ("config_hash", "VARCHAR(64)"),
     ],
+    "banking_tool_receipts": [
+        ("execution_id", "VARCHAR(64)"),
+        ("tool_invocation_id", "VARCHAR(64)"),
+        ("agent_version_id", "VARCHAR(64)"),
+        ("transaction_reference", "VARCHAR(64)"),
+        ("expires_at", "VARCHAR(64)"),
+        ("payload_hash", "VARCHAR(64)"),
+        ("receipt_hmac", "VARCHAR(64)"),
+        ("integrity_alg", "VARCHAR(40) DEFAULT 'HMAC-SHA256'"),
+        ("key_id", "VARCHAR(64)"),
+    ],
 }
+
+_MIGRATION_INDEXES = [
+    ("ix_receipts_execution_id", "banking_tool_receipts", "execution_id"),
+    ("ix_receipts_tool_invocation_id", "banking_tool_receipts", "tool_invocation_id"),
+    ("ix_receipts_agent_version_id", "banking_tool_receipts", "agent_version_id"),
+    ("ix_receipts_transaction_ref", "banking_tool_receipts", "transaction_reference"),
+    ("ix_receipts_corr_exec", "banking_tool_receipts", "correlation_id, execution_id"),
+    ("ix_agent_versions_agent_created", "agent_versions", "agent_id, created_at"),
+    ("ix_audit_agent_env_created", "deployment_audit_logs", "agent_id, environment, created_at"),
+    ("ix_eval_user_created", "evaluation_runs", "user_id, created_at"),
+    ("ix_rate_limit_key_created", "rate_limit_records", "key, created_at"),
+]
 
 
 def sync_schema_migrations(target_engine) -> None:
-    """Create missing tables and safely add new columns to existing schemas."""
+    """Create missing tables and safely add new columns/indexes to existing schemas."""
     from backend.app.database import models  # noqa: F401
     Base.metadata.create_all(bind=target_engine)
 
@@ -109,6 +148,20 @@ def sync_schema_migrations(target_engine) -> None:
                 for col_name, col_ddl in cols_spec:
                     if col_name not in existing_cols:
                         conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_ddl}"))
+
+            existing_indexes_by_table = {}
+            for idx_name, table_name, col_expr in _MIGRATION_INDEXES:
+                if table_name not in existing_tables:
+                    continue
+                if table_name not in existing_indexes_by_table:
+                    existing_indexes_by_table[table_name] = {
+                        idx["name"] for idx in inspector.get_indexes(table_name) if idx.get("name")
+                    }
+                if idx_name not in existing_indexes_by_table[table_name]:
+                    try:
+                        conn.execute(text(f"CREATE INDEX IF NOT EXISTS {idx_name} ON {table_name} ({col_expr})"))
+                    except Exception as idx_exc:
+                        logger.warning(f"Index creation skipped for {idx_name}: {idx_exc}")
             conn.commit()
     except Exception as exc:
         logger.warning(f"Database schema inspection/migration warning: {exc}")

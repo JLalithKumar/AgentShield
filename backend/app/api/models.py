@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import os
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query, Response, status
 
 from agent_runtime.providers import GROQ_KNOWN_TOOL_MODELS, GroqProvider, OllamaProvider
 from backend.app.banking.tools import list_tool_catalog
@@ -12,15 +12,19 @@ from backend.app.services.runtime_service import build_runtime_config
 models_router = APIRouter(prefix="/models", tags=["Models & Providers"])
 tools_router = APIRouter(prefix="/tools", tags=["Banking Tools"])
 
+_SUPPORTED_PROVIDERS = {"ollama", "groq"}
+
 
 @models_router.get("/health")
-def get_providers_health():
+def get_providers_health(response: Response = None):
     """Return live health & configuration status for Ollama and Groq (without exposing secrets)."""
+    if response is not None:
+        response.headers["Cache-Control"] = "no-store"
     cfg = build_runtime_config()
     ollama_health = OllamaProvider(cfg).health()
     groq_health = GroqProvider(cfg).health()
     explicit_default = (os.getenv("LLM_DEFAULT_PROVIDER") or "").strip().lower()
-    if explicit_default in {"ollama", "groq"}:
+    if explicit_default in _SUPPORTED_PROVIDERS:
         default_provider = explicit_default
     else:
         default_provider = "groq" if (groq_health["configured"] and not ollama_health["healthy"]) else "ollama"
@@ -34,12 +38,25 @@ def get_providers_health():
 
 
 @models_router.get("")
-def list_available_models(provider: Optional[str] = Query(default=None)):
+def list_available_models(
+    response: Response,
+    provider: Optional[str] = Query(default=None),
+):
     """Discover installed Ollama models and/or Groq cloud models with tool-calling support metadata."""
+    response.headers["Cache-Control"] = "no-store"
     cfg = build_runtime_config()
     out: Dict[str, Any] = {"providers": {}, "models": []}
 
-    targets = [provider.lower()] if provider else ["ollama", "groq"]
+    if provider is not None:
+        normalized_provider = provider.strip().lower()
+        if normalized_provider not in _SUPPORTED_PROVIDERS:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Unsupported provider {provider!r}. Supported providers: {sorted(_SUPPORTED_PROVIDERS)}.",
+            )
+        targets = [normalized_provider]
+    else:
+        targets = ["ollama", "groq"]
 
     if "ollama" in targets:
         p = OllamaProvider(cfg)
@@ -95,8 +112,9 @@ def list_available_models(provider: Optional[str] = Query(default=None)):
 
 
 @tools_router.get("")
-def get_banking_tools_catalog():
+def get_banking_tools_catalog(response: Response):
     """Return all allowlisted read-only banking sandbox tools and their JSON schemas."""
+    response.headers["Cache-Control"] = "no-store"
     return {
         "tools": list_tool_catalog(),
         "sandbox_only": True,
