@@ -8,7 +8,7 @@ describe('Centralized API Configuration', () => {
     expect(API_BASE).toBe('');
 
     // Ensure no hardcoded localhost:8000 exists in default endpoints
-    Object.entries(API_ENDPOINTS).forEach(([key, endpoint]) => {
+    Object.values(API_ENDPOINTS).forEach(endpoint => {
       const url = typeof endpoint === 'function' ? endpoint('RUN-123') : endpoint;
       expect(url).not.toContain('8000');
       expect(url).not.toContain('localhost');

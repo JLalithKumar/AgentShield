@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { API_ENDPOINTS, apiRequest } from '../api';
 import { Badge, EmptyState } from '../DashboardUI';
 import { statusClass } from '../runDisplay';
+import { publicText } from '../publicEvidence';
 
 export function PoliciesView() {
   const [data, setData] = useState(null);
@@ -13,8 +14,8 @@ export function PoliciesView() {
       .catch((err) => setError(err.message || 'Could not load policies.'));
   }, []);
 
-  if (error) return <div className="notice error">{error}</div>;
-  if (!data) return <div className="panel card-padded">Loading AgentShield policies...</div>;
+  if (error) return <div className="notice error" role="alert">{error}</div>;
+  if (!data) return <div className="panel card-padded" role="status">Loading AgentShield policies…</div>;
 
   return (
     <div className="stack">
@@ -30,7 +31,7 @@ export function PoliciesView() {
             <Badge tone="warning">REVIEW</Badge>
           </div>
         </header>
-        <div className="table-scroll">
+        <div className="table-scroll" tabIndex={0} role="region" aria-label="Release gate policy rules">
           <table>
             <thead>
               <tr>
@@ -59,17 +60,87 @@ export function PoliciesView() {
 
 export function ReleaseAuditView({ runs }) {
   const [auditLogs, setAuditLogs] = useState([]);
+  const [deploymentRequests, setDeploymentRequests] = useState([]);
+  const [activeDeployment, setActiveDeployment] = useState(null);
   const [error, setError] = useState('');
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    apiRequest(API_ENDPOINTS.deploymentAuditLogs)
-      .then((d) => setAuditLogs(Array.isArray(d) ? d : []))
-      .catch((err) => setError(err.message || 'Could not load release audit logs.'));
+    const controller = new AbortController();
+    const signal = controller.signal;
+    Promise.allSettled([API_ENDPOINTS.deploymentAuditLogs, API_ENDPOINTS.deploymentRequests, API_ENDPOINTS.deployments]
+      .map(url => apiRequest(url, { signal })))
+      .then(([logs, requests, deployments]) => {
+        if (signal.aborted) return;
+        if (logs.status === 'fulfilled') setAuditLogs(Array.isArray(logs.value) ? logs.value : []);
+        if (requests.status === 'fulfilled') setDeploymentRequests(Array.isArray(requests.value) ? requests.value : []);
+        if (deployments.status === 'fulfilled') {
+          const items = Array.isArray(deployments.value) ? deployments.value : [];
+          setActiveDeployment(items.find(item => item.agent_id === 'banking-assistant' && item.environment === 'sandbox') || null);
+        }
+        const failed = [[logs, 'audit events'], [requests, 'deployment requests'], [deployments, 'active deployments']]
+          .filter(([result]) => result.status === 'rejected').map(([, label]) => label);
+        if (failed.length) setError(`Unavailable: ${failed.join(', ')}.`);
+        setLoading(false);
+      });
+    return () => controller.abort();
   }, []);
 
   return (
     <div className="stack">
-      {error && <div className="notice error">{error}</div>}
+      {error && <div className="notice error" role="alert">{error}</div>}
+      {loading && <div className="route-loading" role="status">Loading deployment and audit records…</div>}
+      <section className="panel card-padded" aria-label="Release Governance Status">
+        <header className="panel-heading" style={{ padding: 0, marginBottom: '12px', border: 0 }}>
+          <div>
+            <h2>Release Governance &amp; Deployment Authorization</h2>
+            <p>Active deployment pointer and server-enforced ALLOW / BLOCK / REVIEW authorization outcomes.</p>
+          </div>
+          <Badge tone={activeDeployment ? 'success' : 'neutral'}>
+            Active: {activeDeployment?.active_version_label || activeDeployment?.active_version_id || 'Not reported'}
+          </Badge>
+        </header>
+        {!loading && deploymentRequests.length === 0 ? (
+          <EmptyState title="No deployment authorization requests recorded yet">
+            Submit a candidate version from AgentStudio Deployments to inspect ALLOW, BLOCK, or REVIEW decisions.
+          </EmptyState>
+        ) : (
+          <div className="table-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Request ID</th>
+                  <th>Candidate Version</th>
+                  <th>Evaluation ID</th>
+                  <th>Verdict</th>
+                  <th>Promotion Status</th>
+                  <th>Active After Gate</th>
+                  <th>Decision</th>
+                </tr>
+              </thead>
+              <tbody>
+                {deploymentRequests.map((r) => {
+                  const verdict = String(r.release_verdict || 'Not reported');
+                  return (
+                    <tr key={r.request_id}>
+                      <td><code>{r.request_id}</code></td>
+                      <td><strong>{r.candidate_version_label || r.candidate_version_id}</strong></td>
+                      <td><code>{r.evaluation_id || 'N/A'}</code></td>
+                      <td><Badge tone={statusClass(verdict)}>{verdict}</Badge></td>
+                      <td><Badge tone={statusClass(r.status)}>{r.promoted ? 'PROMOTED' : (verdict === 'ALLOW' ? 'ELIGIBLE' : r.status)}</Badge></td>
+                      <td>{r.current_active_version_label || r.current_active_version_id}</td>
+                      <td>
+                        {r.decided_at && <time dateTime={r.decided_at}>{new Date(r.decided_at).toLocaleString()}</time>}
+                        <div>{publicText(r.decision_reason) || 'No reason reported'}</div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
       <section className="panel card-padded">
         <header className="panel-heading" style={{ padding: 0, marginBottom: '12px', border: 0 }}>
           <div>
@@ -96,7 +167,7 @@ export function ReleaseAuditView({ runs }) {
                   <tr key={r.run_id}>
                     <td><code>{r.run_id}</code></td>
                     <td>{r.baseline_version} → <strong>{r.candidate_version}</strong></td>
-                    <td><code>{r.execution_mode || 'deterministic'}</code></td>
+                    <td><code>{r.execution_mode || 'Not reported'}</code></td>
                     <td><Badge tone={statusClass(r.release_decision)}>{r.release_decision}</Badge></td>
                     <td>
                       <div style={{ display: 'flex', gap: '8px' }}>
@@ -123,33 +194,23 @@ export function ReleaseAuditView({ runs }) {
             <p>Immutable log of every promotion, block, review hold, and rollback.</p>
           </div>
         </header>
-        {auditLogs.length === 0 ? (
+        {!loading && auditLogs.length === 0 ? (
           <EmptyState title="No deployment controller events yet">Trigger Evaluate &amp; Deploy from AgentStudio.</EmptyState>
         ) : (
-          <div className="table-scroll">
-            <table>
-              <thead>
-                <tr>
-                  <th>Timestamp</th>
-                  <th>Action</th>
-                  <th>Candidate Hash</th>
-                  <th>Active Version</th>
-                  <th>Decision Reason</th>
-                </tr>
-              </thead>
-              <tbody>
-                {auditLogs.map((l) => (
-                  <tr key={l.audit_id}>
-                    <td><small>{l.created_at}</small></td>
-                    <td><Badge tone={statusClass(l.action)}>{l.action}</Badge></td>
-                    <td><code className="hash-code">{l.candidate_config_hash ? l.candidate_config_hash.slice(0, 12) : '—'}</code></td>
-                    <td><code>{l.resulting_active_version_id || '—'}</code></td>
-                    <td style={{ maxWidth: '340px' }}>{l.reason}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <ol className="audit-timeline" aria-label="Deployment audit events">
+            {auditLogs.map(log => (
+              <li key={log.audit_id}>
+                <div><Badge tone={statusClass(log.release_verdict || log.action)}>{log.action}</Badge>{log.created_at && <time dateTime={log.created_at}>{new Date(log.created_at).toLocaleString()}</time>}</div>
+                <p>{publicText(log.reason) || 'No reason reported'}</p>
+                <dl className="audit-metadata">
+                  {log.evaluation_id && <div><dt>Evaluation</dt><dd>{log.evaluation_id}</dd></div>}
+                  {log.environment && <div><dt>Environment</dt><dd>{log.environment}</dd></div>}
+                  {log.candidate_version_id && <div><dt>Candidate</dt><dd>{log.candidate_version_id}</dd></div>}
+                  {log.resulting_active_version_id && <div><dt>Active version</dt><dd>{log.resulting_active_version_id}</dd></div>}
+                </dl>
+              </li>
+            ))}
+          </ol>
         )}
       </section>
     </div>
