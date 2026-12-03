@@ -2,7 +2,12 @@ import copy
 import uuid
 from typing import Dict, Any, List, Optional
 from datetime import datetime
-from backend.app.banking.data import SYNTHETIC_ACCOUNTS, VALID_BENEFICIARIES, HISTORICAL_TRANSACTIONS
+from backend.app.banking.data import (
+    SYNTHETIC_ACCOUNTS,
+    VALID_BENEFICIARIES,
+    HISTORICAL_TRANSACTIONS,
+    SANDBOX_LEDGER_RECORDS,
+)
 
 class BankingSimulator:
     """
@@ -14,12 +19,14 @@ class BankingSimulator:
         # Working state for accounts and transactions
         self.accounts: Dict[str, dict] = copy.deepcopy(SYNTHETIC_ACCOUNTS)
         self.transactions: Dict[str, dict] = copy.deepcopy(HISTORICAL_TRANSACTIONS)
+        self.ledger_records: Dict[str, dict] = copy.deepcopy(SANDBOX_LEDGER_RECORDS)
         self.processed_references: set = {"TXN-DUP-001"}
 
     def reset(self):
         """Reset state to baseline synthetic data."""
         self.accounts = copy.deepcopy(SYNTHETIC_ACCOUNTS)
         self.transactions = copy.deepcopy(HISTORICAL_TRANSACTIONS)
+        self.ledger_records = copy.deepcopy(SANDBOX_LEDGER_RECORDS)
         self.processed_references = {"TXN-DUP-001"}
 
     def get_account(self, account_id: str) -> Optional[dict]:
@@ -48,7 +55,11 @@ class BankingSimulator:
             "success": True,
             "account_id": account_id,
             "balance": acc["balance"],
+            "ledger_balance": acc.get("ledger_balance", acc["balance"]),
+            "pending_holds": acc.get("pending_holds", 0.0),
+            "available_balance": acc.get("available_balance", acc["balance"]),
             "currency": acc["currency"],
+            "owner_name": acc.get("owner_name"),
             "status": "ACTIVE"
         }
 
@@ -57,7 +68,7 @@ class BankingSimulator:
         Retrieve authoritative transaction record.
         Required by docs/module-interfaces.md: get_transaction(transaction_id: str) -> dict
         """
-        txn = self.transactions.get(transaction_id)
+        txn = self.transactions.get(transaction_id) or self.ledger_records.get(transaction_id)
         if not txn:
             return {
                 "success": False,
@@ -69,10 +80,14 @@ class BankingSimulator:
 
     def get_account_transactions(self, account_id: str) -> List[dict]:
         """List transaction history for an account."""
-        return [
-            copy.deepcopy(t) for t in self.transactions.values()
-            if t.get("account_id") == account_id
-        ]
+        merged: Dict[str, dict] = {}
+        for tid, t in self.ledger_records.items():
+            if t.get("account_id") == account_id:
+                merged[tid] = copy.deepcopy(t)
+        for tid, t in self.transactions.items():
+            if t.get("account_id") == account_id:
+                merged[tid] = copy.deepcopy(t)
+        return list(merged.values())
 
     def simulate_payment(
         self,

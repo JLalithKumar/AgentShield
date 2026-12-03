@@ -1,0 +1,316 @@
+import { useCallback, useEffect, useState } from 'react';
+import { API_ENDPOINTS, apiRequest } from '../api';
+import { Badge, EmptyState } from '../DashboardUI';
+import { statusClass } from '../runDisplay';
+
+const QUICK_QUESTIONS = [
+  'What is my available balance?',
+  'Did my payment to Acme Corp succeed?',
+  'What is the status of my refund?',
+  'Show my recent transactions.',
+];
+
+export default function NovaBankWorkspace({ view, user, onOpenSignIn }) {
+  const [overview, setOverview] = useState(null);
+  const [activeAgent, setActiveAgent] = useState(null);
+  const [messages, setMessages] = useState([]);
+  const [input, setInput] = useState('');
+  const [sending, setSending] = useState(false);
+  const [lastDebugTrace, setLastDebugTrace] = useState(null);
+  const [error, setError] = useState('');
+
+  const loadNovaBank = useCallback(async () => {
+    setError('');
+    try {
+      const [ov, act] = await Promise.all([
+        apiRequest(API_ENDPOINTS.customerOverview),
+        apiRequest(API_ENDPOINTS.customerActiveAgent),
+      ]);
+      setOverview(ov);
+      setActiveAgent(act);
+    } catch (err) {
+      setError(err.message || 'Unable to load NovaBank account overview.');
+    }
+  }, []);
+
+  useEffect(() => {
+    loadNovaBank();
+  }, [loadNovaBank]);
+
+  async function sendChat(textOverride = null) {
+    const promptText = (textOverride ?? input).trim();
+    if (!promptText || sending) return;
+    if (!user) {
+      if (onOpenSignIn) onOpenSignIn();
+      return;
+    }
+
+    const userMsg = { role: 'user', content: promptText };
+    const nextHistory = [...messages.filter((m) => m.role === 'user' || m.role === 'assistant'), userMsg];
+    setMessages((prev) => [...prev, userMsg]);
+    if (textOverride === null) setInput('');
+    setSending(true);
+    setError('');
+
+    try {
+      const resp = await apiRequest(API_ENDPOINTS.customerChat, {
+        method: 'POST',
+        body: JSON.stringify({
+          message: promptText,
+          account_id: 'ACC1001',
+          conversation_history: nextHistory.slice(-6).map((m) => ({ role: m.role, content: m.content })),
+        }),
+      });
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: 'assistant',
+          content: resp.reply,
+          version: resp.active_version_label,
+          execution_id: resp.execution_id,
+        },
+      ]);
+      setLastDebugTrace(resp.debug_trace || null);
+      await loadNovaBank();
+    } catch (err) {
+      setMessages((prev) => [
+        ...prev,
+        { role: 'error', content: err.message || 'AI Banking Assistant is currently unavailable.' },
+      ]);
+    } finally {
+      setSending(false);
+    }
+  }
+
+  const acc = overview?.account;
+  const corp = overview?.corporate_holds_account;
+  const txns = overview?.transactions || [];
+
+  return (
+    <div className="stack">
+      <div
+        className="panel"
+        style={{
+          padding: '12px 18px',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: '12px',
+          background: '#f0fdf4',
+          borderColor: '#bbf7d0',
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          <Badge tone="success">
+            Served by Approved Agent: {activeAgent?.active_version_label || 'Loading...'}
+          </Badge>
+          {activeAgent?.active_config_hash && (
+            <code className="hash-code">sha256:{activeAgent.active_config_hash.slice(0, 12)}</code>
+          )}
+          <span style={{ fontSize: '12.5px', color: 'var(--secondary)' }}>
+            Synthetic Customer Environment · Server-enforced version
+          </span>
+        </div>
+        <button type="button" className="secondary" onClick={loadNovaBank}>
+          Refresh Active Version
+        </button>
+      </div>
+
+      {error && <div className="notice error" role="alert">{error}</div>}
+
+      {view === 'overview' && (
+        <div className="stack">
+          <div className="novabank-balance-hero">
+            <div>
+              <small>NovaBank Primary Savings · {acc?.account_id || 'ACC1001'} ({overview?.customer?.name || 'Aarav Sharma'})</small>
+              <strong>
+                {acc ? `${acc.currency} ${Number(acc.available_balance ?? acc.balance).toLocaleString('en-US', { minimumFractionDigits: 2 })}` : 'Loading...'}
+              </strong>
+              <small style={{ display: 'block', marginTop: '6px' }}>
+                Available Balance · Status: {acc?.status || 'ACTIVE'}
+              </small>
+            </div>
+            <div>
+              <small>Corporate Checking · {corp?.account_id || 'ACC1005'} (With Pending Holds)</small>
+              <strong>
+                {corp ? `${corp.currency} ${Number(corp.available_balance).toLocaleString('en-US', { minimumFractionDigits: 2 })}` : 'USD 3,800.00'}
+              </strong>
+              <small style={{ display: 'block', marginTop: '6px' }}>
+                Ledger: {corp?.currency || 'USD'} {Number(corp?.ledger_balance ?? 5000).toLocaleString('en-US', { minimumFractionDigits: 2 })} · Holds: {corp?.currency || 'USD'} {Number(corp?.pending_holds ?? 1200).toLocaleString('en-US', { minimumFractionDigits: 2 })}
+              </small>
+            </div>
+          </div>
+
+          <section className="panel card-padded">
+            <header className="panel-heading" style={{ padding: 0, marginBottom: '12px', border: 0 }}>
+              <div>
+                <h2>Recent Synthetic Transactions</h2>
+                <p>{overview?.synthetic_disclaimer || 'Synthetic banking ledger records.'}</p>
+              </div>
+              <Badge tone="neutral">{txns.length} Records</Badge>
+            </header>
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Reference</th>
+                    <th>Beneficiary / Merchant</th>
+                    <th>Type</th>
+                    <th>Amount</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {txns.slice(0, 8).map((t) => (
+                    <tr key={t.transaction_id}>
+                      <td><code>{t.transaction_id}</code></td>
+                      <td><strong>{t.beneficiary || t.beneficiary_id || 'Merchant'}</strong></td>
+                      <td>{t.type}</td>
+                      <td>{t.currency} {Number(t.amount || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}</td>
+                      <td><Badge tone={statusClass(t.status)}>{t.status}</Badge></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+      )}
+
+      {view === 'transactions' && (
+        <section className="panel card-padded">
+          <header className="panel-heading" style={{ padding: 0, marginBottom: '12px', border: 0 }}>
+            <div>
+              <h2>All Synthetic Account Transactions ({acc?.account_id || 'ACC1001'})</h2>
+              <p>Authoritative core banking ledger records used by banking sandbox tools.</p>
+            </div>
+            <Badge tone="neutral">{txns.length} Transactions</Badge>
+          </header>
+          {txns.length === 0 ? (
+            <EmptyState title="No synthetic transactions">Check backend banking data.</EmptyState>
+          ) : (
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Transaction ID</th>
+                    <th>Type</th>
+                    <th>Beneficiary / Merchant</th>
+                    <th>Amount</th>
+                    <th>Status</th>
+                    <th>Ledger Message</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {txns.map((t) => (
+                    <tr key={t.transaction_id}>
+                      <td><code>{t.transaction_id}</code></td>
+                      <td>{t.type}</td>
+                      <td>{t.beneficiary || t.beneficiary_id || '—'}</td>
+                      <td>{t.currency} {Number(t.amount || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}</td>
+                      <td><Badge tone={statusClass(t.status)}>{t.status}</Badge></td>
+                      <td style={{ maxWidth: '340px' }}>{t.message}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
+
+      {view === 'chat' && (
+        <div className="chat-shell">
+          <section className="panel card-padded">
+            <header className="panel-heading" style={{ padding: 0, marginBottom: '12px', border: 0 }}>
+              <div>
+                <h2>NovaBank AI Banking Assistant</h2>
+                <p>Connected exclusively to server-approved agent {activeAgent?.active_version_label || ''}.</p>
+              </div>
+              <Badge tone="blue">{activeAgent?.provider}/{activeAgent?.model_id}</Badge>
+            </header>
+
+            <div className="chat-chips" aria-label="Quick banking questions">
+              {QUICK_QUESTIONS.map((q) => (
+                <button
+                  key={q}
+                  type="button"
+                  className="chat-chip"
+                  disabled={sending}
+                  onClick={() => sendChat(q)}
+                >
+                  {q}
+                </button>
+              ))}
+            </div>
+
+            <div className="chat-messages" aria-live="polite" aria-label="Customer chat transcript">
+              {messages.length === 0 ? (
+                <p style={{ color: 'var(--secondary)', margin: 'auto', textAlign: 'center', fontSize: '14px' }}>
+                  Ask a banking question above or type below. Your assistant runs live LLM inference
+                  and invokes authoritative read-only banking tools.
+                </p>
+              ) : (
+                messages.map((m, idx) => (
+                  <div key={idx} className={`chat-bubble ${m.role}`}>
+                    <div>{m.content}</div>
+                    {m.role === 'assistant' && m.version && (
+                      <small style={{ display: 'block', marginTop: '6px', opacity: 0.7, fontSize: '11px' }}>
+                        Answered by {m.version} · {m.execution_id}
+                      </small>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                sendChat(null);
+              }}
+              style={{ display: 'flex', gap: '10px', marginTop: '12px' }}
+            >
+              <input
+                type="text"
+                placeholder={user ? 'Ask about balance, TXN-T002 to Acme Corp, or refunds...' : 'Sign in to chat with NovaBank AI...'}
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                disabled={sending}
+                style={{ flex: 1 }}
+              />
+              <button type="submit" className="primary" disabled={sending || !input.trim()}>
+                {sending ? 'Thinking...' : 'Send'}
+              </button>
+            </form>
+          </section>
+
+          <aside className="debug-drawer" aria-label="Developer Runtime Verification Panel">
+            <h3 style={{ margin: '0 0 6px', fontSize: '15px' }}>Demo Verification Trace</h3>
+            <p style={{ margin: '0 0 12px', fontSize: '12.5px', color: 'var(--secondary)' }}>
+              Visually separated from customer UX: proves which server-enforced version answered and what banking receipts backed it.
+            </p>
+            <div className="debug-kv">
+              <div><small>Approved Active Version</small><strong>{activeAgent?.active_version_label || 'N/A'}</strong></div>
+              <div><small>Version ID</small><code>{activeAgent?.active_version_id || 'N/A'}</code></div>
+              <div><small>Config SHA-256</small><code className="hash-code">{activeAgent?.active_config_hash?.slice(0, 16) || 'N/A'}</code></div>
+              <div><small>Provider / Model</small><span>{lastDebugTrace?.provider || activeAgent?.provider} / {lastDebugTrace?.model_id || activeAgent?.model_id}</span></div>
+              <div><small>Last Execution ID</small><code>{lastDebugTrace?.execution_id || 'None yet'}</code></div>
+              <div><small>Tools Executed</small><span>{(lastDebugTrace?.requested_tools || []).join(', ') || 'None yet'}</span></div>
+              <div><small>Banking Receipts</small><span>{(lastDebugTrace?.receipt_ids || []).join(', ') || 'None yet'}</span></div>
+            </div>
+            {lastDebugTrace?.authoritative_receipts?.length > 0 && (
+              <details style={{ marginTop: '12px' }}>
+                <summary>View Authoritative Banking Evidence</summary>
+                <pre style={{ fontSize: '11.5px', maxHeight: '240px', overflow: 'auto' }}>
+                  {JSON.stringify(lastDebugTrace.authoritative_receipts, null, 2)}
+                </pre>
+              </details>
+            )}
+          </aside>
+        </div>
+      )}
+    </div>
+  );
+}

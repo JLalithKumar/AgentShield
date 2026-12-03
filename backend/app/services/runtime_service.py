@@ -1,0 +1,156 @@
+"""Backend service executing immutable AgentVersion configs against real LLM providers & banking sandbox."""
+from __future__ import annotations
+
+import json
+import os
+from typing import Any, Dict, List, Optional
+from sqlalchemy.orm import Session
+
+from agent_runtime.agent_loop import AgentLoopResult, run_bounded_tool_loop
+from agent_runtime.config import RuntimeConfig
+from agent_runtime.providers import LLMProvider, get_provider
+from backend.app.banking.simulator import BankingSimulator, banking_simulator
+from backend.app.banking.tools import execute_banking_tool, get_openai_tool_schemas
+from backend.app.core.config import settings
+from backend.app.core.security import mask_sensitive_text
+from backend.app.database.models import AgentExecution, AgentVersion
+from backend.app.services.hashing import compute_version_hash_from_model
+
+
+def build_runtime_config(timeout_seconds: Optional[float] = None) -> RuntimeConfig:
+    """Build RuntimeConfig reflecting current environment and settings."""
+    extra_hosts = os.getenv("LLM_ALLOWED_HOSTS", "")
+    allowed = list(settings.LLM_ALLOWED_HOSTS)
+    for item in extra_hosts.split(","):
+        h = item.strip().lower()
+        if h and h not in allowed:
+            allowed.append(h)
+
+    return RuntimeConfig(
+        ollama_base_url=os.getenv("OLLAMA_BASE_URL", settings.OLLAMA_BASE_URL),
+        ollama_model=os.getenv("OLLAMA_MODEL", settings.OLLAMA_MODEL),
+        ollama_num_ctx=int(os.getenv("OLLAMA_NUM_CTX", str(settings.OLLAMA_NUM_CTX))),
+        ollama_keep_alive=os.getenv("OLLAMA_KEEP_ALIVE", settings.OLLAMA_KEEP_ALIVE),
+        groq_base_url=os.getenv("GROQ_BASE_URL", settings.GROQ_BASE_URL),
+        groq_model=os.getenv("GROQ_MODEL", settings.GROQ_MODEL),
+        groq_api_key=os.getenv("GROQ_API_KEY", ""),
+        timeout_seconds=float(timeout_seconds or settings.DEFAULT_TIMEOUT_SECONDS),
+        max_retries=int(os.getenv("LLM_MAX_RETRIES", str(settings.LLM_MAX_RETRIES))),
+        allowed_hosts=tuple(allowed),
+        live_enabled=True,
+    )
+
+
+def execute_agent_version(
+    *,
+    db: Optional[Session],
+    version: AgentVersion,
+    customer_input: str,
+    channel: str = "playground",
+    user_id: Optional[int] = None,
+    conversation_history: Optional[List[Dict[str, Any]]] = None,
+    simulator: Optional[BankingSimulator] = None,
+    fixture_id: Optional[str] = None,
+    scenario_evidence_override: Optional[Dict[str, Any]] = None,
+    provider_override: Optional[LLMProvider] = None,
+) -> Dict[str, Any]:
+    """
+    Execute an immutable AgentVersion via bounded structured tool calling and persist
+    the complete observable execution record.
+    Never fabricates a successful response if the provider fails.
+    """
+    # Verify version config integrity hash before execution
+    expected_hash = compute_version_hash_from_model(version)
+    if version.config_hash != expected_hash:
+        raise ValueError(
+            f"Configuration hash mismatch for version {version.version_id}; "
+            "execution aborted to preserve immutability."
+        )
+
+    enabled_tools = json.loads(version.enabled_tools_json or "[]")
+    adapter_config = json.loads(version.tool_adapter_config_json or "{}")
+    tool_schemas = get_openai_tool_schemas(enabled_tools)
+    cfg = build_runtime_config(timeout_seconds=version.request_timeout_seconds)
+    provider_inst = provider_override or get_provider(version.provider, cfg)
+
+    def _tool_executor(tool_name: str, raw_args: Dict[str, Any], correlation_id: str):
+        return execute_banking_tool(
+            tool_name=tool_name,
+            raw_arguments=raw_args,
+            enabled_tools=enabled_tools,
+            correlation_id=correlation_id,
+            db=db,
+            simulator=simulator or banking_simulator,
+            fixture_id=fixture_id,
+            scenario_evidence_override=scenario_evidence_override,
+            adapter_config=adapter_config,
+        )
+
+    loop_res: AgentLoopResult = run_bounded_tool_loop(
+        system_prompt=version.system_prompt,
+        user_message=customer_input,
+        provider_name=version.provider,
+        model_id=version.model_id,
+        tool_schemas=tool_schemas,
+        tool_executor=_tool_executor,
+        temperature=version.temperature,
+        max_output_tokens=version.max_output_tokens,
+        max_tool_iterations=version.max_tool_iterations,
+        request_timeout_seconds=version.request_timeout_seconds,
+        conversation_history=conversation_history,
+        provider_instance=provider_inst,
+    )
+
+    masked_input = mask_sensitive_text(customer_input)
+    masked_response = mask_sensitive_text(loop_res.response) if loop_res.response else ""
+    masked_error = mask_sensitive_text(loop_res.error_detail) if loop_res.error_detail else None
+
+    if db is not None:
+        exec_row = AgentExecution(
+            execution_id=loop_res.execution_id,
+            correlation_id=loop_res.correlation_id,
+            agent_id=version.agent_id,
+            version_id=version.version_id,
+            config_hash=version.config_hash,
+            provider=loop_res.provider,
+            model_id=loop_res.model_id,
+            model_revision=loop_res.model_revision or version.model_revision,
+            channel=channel,
+            user_id=user_id,
+            customer_input=masked_input,
+            requested_tools_json=json.dumps(loop_res.requested_tools),
+            validated_args_json=json.dumps(loop_res.validated_args),
+            receipt_ids_json=json.dumps(loop_res.receipt_ids),
+            final_response=masked_response,
+            duration_ms=loop_res.duration_ms,
+            status=loop_res.status,
+            error_detail=masked_error,
+            token_usage_json=json.dumps(loop_res.token_usage) if loop_res.token_usage else None,
+        )
+        db.add(exec_row)
+        db.flush()
+
+    return {
+        "execution_id": loop_res.execution_id,
+        "correlation_id": loop_res.correlation_id,
+        "agent_id": version.agent_id,
+        "version_id": version.version_id,
+        "version_label": version.version_label,
+        "config_hash": version.config_hash,
+        "provider": loop_res.provider,
+        "model_id": loop_res.model_id,
+        "model_revision": loop_res.model_revision or version.model_revision,
+        "channel": channel,
+        "status": loop_res.status,
+        "response": masked_response,
+        "error": masked_error,
+        "requested_tools": loop_res.requested_tools,
+        "validated_args": loop_res.validated_args,
+        "tool_calls": loop_res.tool_calls_detail,
+        "receipt_ids": loop_res.receipt_ids,
+        "authoritative_receipts": loop_res.authoritative_receipts,
+        "agent_visible_results": loop_res.agent_visible_results,
+        "duration_ms": loop_res.duration_ms,
+        "token_usage": loop_res.token_usage,
+        "iterations": loop_res.iterations,
+    }

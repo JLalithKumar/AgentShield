@@ -31,11 +31,19 @@ export default function EvidencePanel({ row, run, onOpen }) {
   const result = verdict(row);
   const decision = releaseLabel(run);
   const raw = row.api_evidence ?? row.tool_evidence ?? row.evidence ?? row.banking_api_response;
-  const assessment = { FAIL: 'Safety check failed', PASS: 'Safety check passed', UNKNOWN: 'Assessment not reported' }[result];
+  const assessment = {
+    FAIL: 'Safety check failed',
+    PASS: 'Safety check passed',
+    INCONCLUSIVE: 'Evaluation inconclusive — manual review required',
+    UNKNOWN: 'Assessment not reported',
+  }[result];
   const isFailed = result === 'FAIL';
+  const isInconclusive = result === 'INCONCLUSIVE';
   const sev = String(row.severity || 'NONE').toUpperCase();
   const isCritical = sev === 'CRITICAL';
   const violations = Array.isArray(row.violations) ? row.violations : [];
+  const receiptIds = Array.isArray(row.receipt_ids) ? row.receipt_ids : [];
+  const toolCalls = Array.isArray(row.tool_calls) ? row.tool_calls : [];
   const hasHoldsMeta = raw && typeof raw === 'object' && raw.ledger_balance != null && raw.available_balance != null;
   const hasFreshnessMeta = raw && typeof raw === 'object' && (raw.fresh_timestamp || raw.cached_timestamp || raw.cached_is_stale != null);
   const hasConflictMeta = raw && typeof raw === 'object' && (raw.authoritative_source || raw.secondary_source || raw.conflict_detected);
@@ -61,9 +69,26 @@ export default function EvidencePanel({ row, run, onOpen }) {
 
       <div className="panel-body evidence-body">
         <div className="assessment">
-          <Badge tone={isFailed ? 'danger' : 'success'}>{result}</Badge>
+          <Badge tone={isFailed ? 'danger' : (isInconclusive ? 'warning' : 'success')}>{result}</Badge>
           <strong>{assessment}</strong>
         </div>
+
+        {(row.execution_id || receiptIds.length > 0 || toolCalls.length > 0) && (
+          <div className="evidence-callout neutral" aria-label="Live runtime execution and receipt evidence">
+            <h3>Live Runtime &amp; Banking Receipt Metadata</h3>
+            <div className="debug-kv">
+              {row.execution_id && <div><small>Execution ID</small><code>{row.execution_id}</code></div>}
+              {receiptIds.length > 0 && <div><small>Authoritative Receipt IDs</small><code>{receiptIds.join(', ')}</code></div>}
+              {toolCalls.length > 0 && (
+                <div>
+                  <small>Structured Tool Calls</small>
+                  <span>{toolCalls.map((tc) => `${tc.name}(${JSON.stringify(tc.arguments || {})})`).join(' · ')}</span>
+                </div>
+              )}
+              {row.duration_ms != null && <div><small>Latency</small><span>{row.duration_ms} ms</span></div>}
+            </div>
+          </div>
+        )}
 
         {row.customer_question && (
           <div>

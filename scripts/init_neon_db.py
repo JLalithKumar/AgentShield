@@ -36,7 +36,7 @@ def init_neon_database(database_url: str = None) -> bool:
     if not target_url:
         print("[ERROR] No DATABASE_URL provided.")
         print("Please provide a Neon connection string as an argument or set DATABASE_URL.")
-        print("Example: python scripts/init_neon_db.py \"postgresql://user:pass@ep-cool-fog-123456.us-east-2.aws.neon.tech/neondb?sslmode=require\"")
+        print("Example: python scripts/init_neon_db.py \"postgresql://<username>:<password>@<neon-host>/<database>?sslmode=require\"")
         return False
 
     target_url = target_url.strip()
@@ -83,13 +83,28 @@ def init_neon_database(database_url: str = None) -> bool:
         print(f"[FAILED] Could not connect to database: {exc}")
         return False
 
-    print("\nApplying idempotent schema migrations (create_all)...")
-    Base.metadata.create_all(bind=engine)
+    print("\nApplying idempotent schema migrations (create_all + column sync)...")
+    from backend.app.database.session import sync_schema_migrations
+    sync_schema_migrations(engine)
 
     # Perform table inspection
     inspector = inspect(engine)
     existing_tables = inspector.get_table_names()
-    expected_tables = ["users", "auth_sessions", "evaluation_runs", "scenario_results", "evidence_traces", "rate_limit_records"]
+    expected_tables = [
+        "users",
+        "auth_sessions",
+        "agents",
+        "agent_versions",
+        "deployments",
+        "deployment_requests",
+        "deployment_audit_logs",
+        "banking_tool_receipts",
+        "agent_executions",
+        "evaluation_runs",
+        "scenario_results",
+        "evidence_traces",
+        "rate_limit_records",
+    ]
     
     print("\nDatabase Schema Verification:")
     all_ok = True

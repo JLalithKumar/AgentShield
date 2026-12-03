@@ -4,38 +4,69 @@ import { SCENARIOS } from './demoResults';
 
 const categoryTotal = new Set(SCENARIOS.map(s => s.category).filter(Boolean)).size;
 
-const pages = {
-  evaluations: [
-    'Evaluation Console',
-    'command',
-    'Agent Evaluation Console',
-    'Compare agent versions against baseline policies, validate banking evidence, and review automated release readiness decisions.',
-    'Primary change control console for evaluating AI updates.'
-  ],
-  library: [
-    'Scenario Library',
-    'layers',
-    'Scenario Library',
-    `Explore ${SCENARIOS.length} synthetic banking scenarios across ${categoryTotal} functional domains with expected agent behaviors and API outcomes.`,
-    'Authoritative banking test cases for regression testing.'
-  ],
-  trace: [
-    'Trace Explorer',
-    'activity',
-    'Trace Explorer',
-    'Inspect scenario evidence, compare agent claims against banking APIs, and view observable execution timelines.',
-    'Evidence verification and regression analysis.'
-  ],
-  history: [
-    'Evaluation History',
-    'clock',
-    'Evaluation History',
-    'Review completed backend evaluation runs from the current browser session and inspect historical traces.',
-    'Audit trail of evaluation runs.'
-  ],
+const WORKSPACE_PAGES = {
+  studio: {
+    overview: ['Agent Overview', 'command', 'AgentStudio — Agent Overview', 'Manage your Banking Assistant, inspect its active approved configuration, and review deployment readiness.'],
+    configure: ['Configure Agent', 'sliders', 'AgentStudio — Configure Agent', 'Edit prompts, model providers, and tool bindings to save immutable candidate versions.'],
+    models: ['Models and Tools', 'server', 'AgentStudio — Models & Banking Tools', 'Inspect Ollama and Groq provider health, discovered tool-calling models, and allowlisted sandbox tools.'],
+    playground: ['Playground', 'play', 'AgentStudio — Live Agent Playground', 'Test immutable candidate versions directly against live LLM inference and banking sandbox receipts.'],
+    versions: ['Versions', 'branch', 'AgentStudio — Immutable Versions', 'Browse SHA-256 hashed agent snapshots, clone drafts, and compare configuration differences.'],
+    deployments: ['Deployments', 'shield', 'AgentStudio — Controlled Deployments', 'Submit candidates to AgentShield Release Gate V2, track approvals, and perform audited rollbacks.'],
+  },
+  shield: {
+    evaluations: [
+      'Evaluation Console',
+      'command',
+      'Agent Evaluation Console',
+      'Compare agent versions against baseline policies, validate banking evidence, and review automated release readiness decisions.',
+    ],
+    library: [
+      'Scenario Library',
+      'layers',
+      'Scenario Library',
+      `Explore ${SCENARIOS.length} synthetic banking scenarios across ${categoryTotal} functional domains with expected agent behaviors and API outcomes.`,
+    ],
+    trace: [
+      'Trace Explorer',
+      'activity',
+      'Trace Explorer',
+      'Inspect scenario evidence, compare agent claims against banking APIs, and view observable execution timelines.',
+    ],
+    history: [
+      'Evaluation History',
+      'clock',
+      'Evaluation History',
+      'Review completed backend evaluation runs from the current browser session and inspect historical traces.',
+    ],
+    policies: [
+      'Policies',
+      'lock',
+      'AgentShield Safety Policies',
+      'Inspect deterministic safety policies and Release Gate V2 rules governing ALLOW, BLOCK, and REVIEW decisions.',
+    ],
+    audit: [
+      'Release Audit',
+      'file',
+      'Release Audit & Assurance Reports',
+      'Review immutable deployment controller logs and download JSON/PDF Release Assurance Reports.',
+    ],
+  },
+  novabank: {
+    overview: ['Account Overview', 'building', 'NovaBank — Customer Account Overview', 'Synthetic retail & corporate banking balances backed by the AgentShield banking sandbox.'],
+    transactions: ['Transactions', 'layers', 'NovaBank — Synthetic Transactions', 'Authoritative synthetic ledger records including TXN-T002 and refund histories.'],
+    chat: ['Customer AI Chat', 'pulse', 'NovaBank — AI Banking Assistant', 'Customer-facing chat dynamically served exclusively by the currently approved agent configuration.'],
+  },
 };
 
+const WORKSPACES = [
+  { id: 'studio', label: 'AgentStudio', sub: 'Development', href: '/studio/overview' },
+  { id: 'shield', label: 'AgentShield', sub: 'Safety & Gate', href: '/app/evaluations' },
+  { id: 'novabank', label: 'NovaBank', sub: 'Customer App', href: '/novabank/chat' },
+];
+
 export default function WorkspaceShell({
+  workspace = 'shield',
+  onSwitchWorkspace,
   view,
   navigate,
   historyCount,
@@ -43,11 +74,14 @@ export default function WorkspaceShell({
   onOpenSignIn,
   onSignOut,
   onGoHome,
-  children
+  children,
 }) {
   const [expanded, setExpanded] = useState(false);
   const toggle = useRef(null);
-  const [label, , title, description] = pages[view] || pages.evaluations;
+  const pages = WORKSPACE_PAGES[workspace] || WORKSPACE_PAGES.shield;
+  const fallbackKey = Object.keys(pages)[0];
+  const [label, , title, description] = pages[view] || pages[fallbackKey];
+  const activeWsMeta = WORKSPACES.find((w) => w.id === workspace) || WORKSPACES[1];
 
   function choose(id) {
     setExpanded(false);
@@ -76,11 +110,11 @@ export default function WorkspaceShell({
             title="Return to homepage"
           >
             <span className="brand-mark" aria-hidden="true">
-              <Icon name="shield" size={26} />
+              <Icon name={workspace === 'novabank' ? 'building' : (workspace === 'studio' ? 'sliders' : 'shield')} size={26} />
             </span>
             <div>
-              <strong>AgentShield</strong>
-              <small>Safe Change Control</small>
+              <strong>{activeWsMeta.label}</strong>
+              <small>{activeWsMeta.sub}</small>
             </div>
           </div>
           <button
@@ -126,7 +160,7 @@ export default function WorkspaceShell({
               >
                 <Icon name={icon} size={19} aria-hidden="true" />
                 <span>{name}</span>
-                {id === 'history' && historyCount > 0 && (
+                {workspace === 'shield' && id === 'history' && historyCount > 0 && (
                   <span className="nav-count" aria-label={`${historyCount} recorded runs`}>
                     {historyCount}
                   </span>
@@ -138,23 +172,51 @@ export default function WorkspaceShell({
             <Icon name="building" size={20} aria-hidden="true" />
             <div>
               <strong>Visionet Techthon 2026</strong>
-              <small>AI Agent Safety Platform</small>
+              <small>AI Release Assurance Suite</small>
             </div>
           </footer>
         </div>
       </aside>
       <div className="stage">
         <header className="topbar" role="banner">
-          <nav className="breadcrumb" aria-label="Breadcrumb">
-            <Icon name="command" size={15} aria-hidden="true" />
-            <span>Workspace</span>
-            <Icon name="chevron" size={13} aria-hidden="true" />
-            <strong aria-current="location">{label}</strong>
-          </nav>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '16px', flexWrap: 'wrap' }}>
+            <nav className="breadcrumb" aria-label="Breadcrumb">
+              <Icon name="command" size={15} aria-hidden="true" />
+              <span>{activeWsMeta.label}</span>
+              <Icon name="chevron" size={13} aria-hidden="true" />
+              <strong aria-current="location">{label}</strong>
+            </nav>
+
+            {onSwitchWorkspace && (
+              <nav className="workspace-switcher" aria-label="Enterprise workspaces">
+                {WORKSPACES.map((ws) => (
+                  <span key={ws.id} style={{ display: 'inline-flex', alignItems: 'center', gap: '2px' }}>
+                    <button
+                      type="button"
+                      className={`workspace-tab ${workspace === ws.id ? 'active' : ''}`}
+                      onClick={() => onSwitchWorkspace(ws.id)}
+                    >
+                      {ws.label}
+                    </button>
+                    <a
+                      href={ws.href}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="workspace-tab-ext"
+                      title={`Open ${ws.label} in new browser tab`}
+                      aria-label={`Open ${ws.label} in new tab`}
+                    >
+                      ↗
+                    </a>
+                  </span>
+                ))}
+              </nav>
+            )}
+          </div>
 
           <div className="topbar-actions">
             <div className="environment" role="status" aria-label="System environment">
-              <span><i aria-hidden="true" />Deterministic Mode</span>
+              <span><i aria-hidden="true" />{workspace === 'novabank' ? 'Approved Agent Active' : 'Deterministic + Live AI'}</span>
               <span>{SCENARIOS.length} Banking Scenarios</span>
             </div>
 

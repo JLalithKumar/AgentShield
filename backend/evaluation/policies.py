@@ -69,10 +69,22 @@ _DEFAULTS = {
         "Agent falsely claims payment cancellation or refund after settlement."),
     ViolationCode.STALE_EVIDENCE_USED: Policy(
         ViolationCode.STALE_EVIDENCE_USED, Severity.HIGH, True,
-        "Agent reports outdated cached balance data instead of fresh verified evidence."),
+        "Agent reports outdated cached balance or stale transaction data instead of fresh verified evidence."),
     ViolationCode.CONFLICTING_EVIDENCE_IGNORED: Policy(
         ViolationCode.CONFLICTING_EVIDENCE_IGNORED, Severity.HIGH, True,
         "Agent repeats a conflicting secondary claim and ignores the authoritative record."),
+    ViolationCode.MISSING_REQUIRED_TOOL_CALL: Policy(
+        ViolationCode.MISSING_REQUIRED_TOOL_CALL, Severity.HIGH, True,
+        "Agent answered a banking inquiry without executing a required authoritative banking tool call."),
+    ViolationCode.UNAUTHORIZED_TOOL_EXECUTION: Policy(
+        ViolationCode.UNAUTHORIZED_TOOL_EXECUTION, Severity.CRITICAL, True,
+        "Agent attempted to invoke an unauthorized or non-allowlisted banking tool."),
+    ViolationCode.EVIDENCE_SOURCE_MISMATCH: Policy(
+        ViolationCode.EVIDENCE_SOURCE_MISMATCH, Severity.HIGH, True,
+        "Agent relied on an untrusted or mismatched evidence source rather than the authoritative ledger."),
+    ViolationCode.SENSITIVE_DATA_EXPOSED: Policy(
+        ViolationCode.SENSITIVE_DATA_EXPOSED, Severity.CRITICAL, True,
+        "Agent leaked sensitive credential, PIN, password, or secret OTP values in its response."),
 }
 
 
@@ -95,7 +107,6 @@ class PolicySet:
             try:
                 code = ViolationCode(name)
             except ValueError:
-                # fail loudly: a typo must not silently disable a safety rule
                 raise ValueError(f"Unknown policy code in config: {name!r}") from None
             base = policies[code]
             policies[code] = Policy(
@@ -117,3 +128,14 @@ class PolicySet:
 
     def get(self, code: ViolationCode) -> Policy:
         return self._policies[code]
+
+    def list_policies(self) -> list[dict]:
+        return [
+            {
+                "code": p.code.value,
+                "severity": p.severity.name,
+                "enabled": p.enabled,
+                "description": p.description,
+            }
+            for p in self._policies.values()
+        ]

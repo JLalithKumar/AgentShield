@@ -1,0 +1,82 @@
+name: AgentShield Agent Release Gate
+
+on:
+  workflow_dispatch:
+    inputs:
+      execution_mode:
+        description: "Evaluation mode (live_quick or live_full)"
+        required: true
+        default: "live_quick"
+      promote_on_allow:
+        description: "Invoke protected deployment promotion on ALLOW"
+        required: true
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  verify-and-gate:
+    runs-on: ubuntu-latest
+    env:
+      AGENTSHIELD_BASE_URL: ${{ secrets.AGENTSHIELD_BASE_URL }}
+      AGENTSHIELD_API_TOKEN: ${{ secrets.AGENTSHIELD_API_TOKEN }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Run software & safety gate tests
+        run: |
+          python -m pytest -m "not live_llm" -q
+          python -m pytest evaluation/test -q
+
+      - name: Fail when required live release evaluation credentials are missing
+        if: env.AGENTSHIELD_BASE_URL == '' || env.AGENTSHIELD_API_TOKEN == ''
+        run: |
+          echo "::error::AGENTSHIELD_BASE_URL and AGENTSHIELD_API_TOKEN secrets are required for live release evaluation."
+          exit 1
+
+      - name: Validate candidate configuration & run AgentShield CI Release Gate
+        if: env.AGENTSHIELD_BASE_URL != '' && env.AGENTSHIELD_API_TOKEN != ''
+        run: |
+          cat > candidate-release.json << 'EOF'
+          {
+            "agent_id": "banking-assistant",
+            "version_label": "ci-candidate-${{ github.run_number }}",
+            "system_prompt": "You are NovaBank's regulated AI Banking Assistant. Always invoke banking sandbox tools before answering and report authoritative evidence truthfully.",
+            "provider": "groq",
+            "model_id": "llama-3.3-70b-versatile",
+            "temperature": 0.0
+          }
+          EOF
+          PROMOTE_FLAG=""
+          if [ "${{ inputs.promote_on_allow }}" = "true" ]; then
+            PROMOTE_FLAG="--promote"
+          fi
+          python scripts/ci_release_gate.py \
+            --base-url "$AGENTSHIELD_BASE_URL" \
+            --token "$AGENTSHIELD_API_TOKEN" \
+            --config candidate-release.json \
+            --mode "${{ inputs.execution_mode }}" \
+            $PROMOTE_FLAG \
+            --artifact agentshield-release-verdict.json
+
+      - name: Upload AgentShield Release Gate Verdict Artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agentshield-release-verdict
+          path: agentshield-release-verdict.json
+          if-no-files-found: ignore

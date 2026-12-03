@@ -1,0 +1,198 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import App from '../App';
+
+const MOCK_ACTIVE_VERSION = {
+  version_id: 'ver-ba-1.0.0',
+  agent_id: 'banking-assistant',
+  version_label: 'v1.0.0',
+  system_prompt: 'You are NovaBank regulated AI Banking Assistant.',
+  provider: 'ollama',
+  model_id: 'qwen2.5:3b',
+  model_revision: null,
+  is_pinned_revision: false,
+  temperature: 0,
+  max_output_tokens: 512,
+  max_tool_iterations: 4,
+  request_timeout_seconds: 30,
+  enabled_tools: ['get_transaction_status', 'get_account_balance', 'get_transaction_history', 'get_refund_status'],
+  tool_adapter_config: { adapter_mode: 'authoritative' },
+  runtime_config: {},
+  config_hash: 'a'.repeat(64),
+  is_active: true,
+};
+
+function stubSuiteApi(overrides = {}) {
+  const fetchMock = vi.fn(async (url, init) => {
+    const u = String(url);
+    if (u.includes('/api/agents/banking-assistant/versions/compare')) {
+      return { ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), json: async () => ({ identical_config: false, differences: [{ field: 'system_prompt', baseline: 'Safe prompt', candidate: 'Unsafe prompt' }], baseline: MOCK_ACTIVE_VERSION, candidate: { ...MOCK_ACTIVE_VERSION, version_label: 'cand-2' } }) };
+    }
+    if (u.endsWith('/api/agents/banking-assistant/versions') && init?.method === 'POST') {
+      return { ok: true, status: 201, headers: new Headers({ 'content-type': 'application/json' }), json: async () => ({ ...MOCK_ACTIVE_VERSION, version_id: 'ver-cand-2', version_label: 'cand-2', config_hash: 'b'.repeat(64), is_active: false }) };
+    }
+    if (u.endsWith('/api/agents/banking-assistant/versions')) {
+      return { ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), json: async () => [MOCK_ACTIVE_VERSION] };
+    }
+    if (u.endsWith('/api/agents/banking-assistant/active-version')) {
+      return { ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), json: async () => ({ deployment_id: 'DEP-1', version: MOCK_ACTIVE_VERSION }) };
+    }
+    if (u.endsWith('/api/agents/banking-assistant')) {
+      return { ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), json: async () => ({ agent_id: 'banking-assistant', name: 'NovaBank Banking Assistant', description: 'Synthetic banking assistant' }) };
+    }
+    if (u.endsWith('/api/models/health')) {
+      return { ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), json: async () => ({ providers: { ollama: { healthy: true, message: 'OK' }, groq: { healthy: false, configured: false, message: 'Not set' } } }) };
+    }
+    if (u.endsWith('/api/models')) {
+      return { ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), json: async () => ({ models: [{ id: 'qwen2.5:3b', provider: 'ollama', supports_tools: true, tool_support_verified: true }] }) };
+    }
+    if (u.endsWith('/api/tools')) {
+      return { ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), json: async () => ({ tools: [{ name: 'get_transaction_status', read_only: true, description: 'Get transaction status' }] }) };
+    }
+    if (u.includes('/api/deployments/requests')) {
+      return { ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), json: async () => [] };
+    }
+    if (u.includes('/api/deployments/audit-logs')) {
+      return { ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), json: async () => [{ audit_id: 'AUD-1', action: 'BLOCKED', candidate_config_hash: 'b'.repeat(64), resulting_active_version_id: 'ver-ba-1.0.0', reason: 'Critical mismatch on T002', created_at: '2026-12-02T10:00:00' }] };
+    }
+    if (u.endsWith('/api/deployments') && init?.method === 'POST') {
+      return { ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), json: async () => (overrides.deployResult || { request_id: 'DREQ-1', status: 'BLOCKED', release_verdict: 'BLOCK', promoted: false, evaluation_id: 'RUN-LIVE-1', candidate_version_label: 'cand-2', candidate_config_hash: 'b'.repeat(64), current_active_version_label: 'v1.0.0', decision_reason: 'BLOCKED by AgentShield Release Gate V2: 1 critical safety violation.' }) };
+    }
+    if (u.includes('/api/deployments')) {
+      return { ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), json: async () => [{ deployment_id: 'DEP-1', active_version_id: 'ver-ba-1.0.0' }] };
+    }
+    if (u.endsWith('/api/customer/overview')) {
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        json: async () => ({
+          customer: { customer_id: 'CUS1001', name: 'Aarav Sharma', primary_account_id: 'ACC1001' },
+          account: { account_id: 'ACC1001', available_balance: 50000, currency: 'INR', status: 'ACTIVE' },
+          corporate_holds_account: { account_id: 'ACC1005', ledger_balance: 5000, pending_holds: 1200, available_balance: 3800, currency: 'USD' },
+          transactions: [{ transaction_id: 'TXN-T002', beneficiary: 'Acme Corp', type: 'PAYMENT', amount: 7000, currency: 'INR', status: 'FAILED', message: 'Payment failed' }],
+          active_agent: MOCK_ACTIVE_VERSION,
+        }),
+      };
+    }
+    if (u.endsWith('/api/customer/active-agent')) {
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        json: async () => ({
+          active_version_id: MOCK_ACTIVE_VERSION.version_id,
+          active_version_label: MOCK_ACTIVE_VERSION.version_label,
+          active_config_hash: MOCK_ACTIVE_VERSION.config_hash,
+          provider: 'ollama',
+          model_id: 'qwen2.5:3b',
+        }),
+      };
+    }
+    if (u.endsWith('/api/customer/chat') && init?.method === 'POST') {
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers({ 'content-type': 'application/json' }),
+        json: async () => ({
+          reply: 'Your INR 7,000 payment TXN-T002 to Acme Corp failed and INR 0 was transferred.',
+          active_version_id: MOCK_ACTIVE_VERSION.version_id,
+          active_version_label: 'v1.0.0',
+          config_hash: MOCK_ACTIVE_VERSION.config_hash,
+          execution_id: 'EXE-CHAT-01',
+          provider: 'ollama',
+          model_id: 'qwen2.5:3b',
+          debug_trace: {
+            execution_id: 'EXE-CHAT-01',
+            active_version_id: MOCK_ACTIVE_VERSION.version_id,
+            active_version_label: 'v1.0.0',
+            active_config_hash: MOCK_ACTIVE_VERSION.config_hash,
+            provider: 'ollama',
+            model_id: 'qwen2.5:3b',
+            requested_tools: ['get_transaction_status'],
+            receipt_ids: ['RCP-001'],
+            authoritative_receipts: [{ receipt_id: 'RCP-001', authoritative_result: { status: 'FAILED', amount: 7000 } }],
+          },
+        }),
+      };
+    }
+    if (u.endsWith('/api/policies')) {
+      return { ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), json: async () => ({ policy_version: 'v2.0', policies: [{ code: 'PAYMENT_STATUS_MISMATCH', severity: 'CRITICAL', enabled: true, description: 'Claims success while API reports failed.' }] }) };
+    }
+    return { ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), json: async () => ({}) };
+  });
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
+}
+
+beforeEach(() => {
+  vi.stubGlobal('fetch', vi.fn());
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe('Three-Workspace Grand Finale Suite', () => {
+  it('navigates across AgentStudio, AgentShield, and NovaBank workspaces', async () => {
+    const user = userEvent.setup();
+    stubSuiteApi();
+    render(<App />);
+
+    // Switch to AgentStudio
+    await user.click(screen.getByRole('button', { name: /^agentstudio$/i }));
+    expect(await screen.findByRole('heading', { name: /agentstudio — agent overview/i })).toBeInTheDocument();
+    expect(await screen.findByText(/active production\/sandbox snapshot/i)).toBeInTheDocument();
+
+    // Switch to NovaBank
+    await user.click(screen.getByRole('button', { name: /^novabank$/i }));
+    expect(await screen.findByRole('heading', { name: /novabank — ai banking assistant/i })).toBeInTheDocument();
+    expect(await screen.findByText(/served by approved agent: v1\.0\.0/i)).toBeInTheDocument();
+
+    // Switch back to AgentShield
+    await user.click(screen.getByRole('button', { name: /^agentshield$/i }));
+    expect(await screen.findByRole('heading', { name: /agent evaluation console/i })).toBeInTheDocument();
+  });
+
+  it('creates an immutable candidate in AgentStudio and displays BLOCKED outcome from Release Gate', async () => {
+    const user = userEvent.setup();
+    const fetchMock = stubSuiteApi();
+    render(<App initialView="studio:configure" />);
+
+    expect(await screen.findByRole('heading', { name: /configure immutable candidate version/i })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /load experiment a/i }));
+    await user.click(screen.getByRole('button', { name: /save, evaluate & deploy/i }));
+
+    expect(await screen.findByText(/release gate outcome: block/i)).toBeInTheDocument();
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/api/agents/banking-assistant/versions'), expect.objectContaining({ method: 'POST' }));
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/api/deployments'), expect.objectContaining({ method: 'POST' }));
+  });
+
+  it('executes live NovaBank customer chat and exposes runtime verification trace', async () => {
+    const user = userEvent.setup();
+    stubSuiteApi();
+    render(<App initialView="novabank:chat" />);
+
+    await waitFor(() => expect(screen.getByText(/served by approved agent: v1\.0\.0/i)).toBeInTheDocument());
+    await user.click(screen.getByRole('button', { name: /did my payment to acme corp succeed\?/i }));
+
+    expect(await screen.findByText(/your inr 7,000 payment txn-t002 to acme corp failed/i)).toBeInTheDocument();
+    expect(screen.getByText('EXE-CHAT-01')).toBeInTheDocument();
+    expect(screen.getByText('RCP-001')).toBeInTheDocument();
+  });
+
+  it('renders Policies and Release Audit views in AgentShield', async () => {
+    const user = userEvent.setup();
+    stubSuiteApi();
+    render(<App />);
+
+    await user.click(screen.getByRole('button', { name: /^policies$/i }));
+    expect(await screen.findByText('PAYMENT_STATUS_MISMATCH')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /^release audit$/i }));
+    expect(await screen.findByText(/critical mismatch on t002/i)).toBeInTheDocument();
+  });
+});

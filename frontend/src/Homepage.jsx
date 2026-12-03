@@ -136,6 +136,8 @@ export default function Homepage({
   onOpenConsole,
   onOpenLibrary,
   onOpenHistory,
+  onOpenStudio,
+  onOpenNovaBank,
   onOpenSignIn,
   onOpenSignUp,
   onSignOut,
@@ -490,6 +492,22 @@ export default function Homepage({
                   <Icon name="arrow" size={15} />
                 </a>
               </div>
+              {(onOpenStudio || onOpenNovaBank) && (
+                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginTop: '14px' }}>
+                  {onOpenStudio && (
+                    <button type="button" className="stitch-btn-ghost" onClick={onOpenStudio}>
+                      <Icon name="sliders" size={15} />
+                      <span>Open AgentStudio</span>
+                    </button>
+                  )}
+                  {onOpenNovaBank && (
+                    <button type="button" className="stitch-btn-ghost" onClick={onOpenNovaBank}>
+                      <Icon name="building" size={15} />
+                      <span>Open NovaBank Demo</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </motion.div>
 
             {/* SECTION C — Clean Conceptual Engine Visual */}

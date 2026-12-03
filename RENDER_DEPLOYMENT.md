@@ -105,7 +105,7 @@ If configuring services manually in the Render dashboard:
 2. **Create a Project:** Name it `agentshield-db`, Postgres 16.
 3. **Copy Pooled Connection String:** Under **Connection Details**, ensure **Pooled connection** is checked (contains `-pooler` in host).
    ```text
-   postgresql://neondb_owner:npg_xYzA1234@ep-patient-water-123456-pooler.us-east-2.aws.neon.tech/neondb?sslmode=require
+   postgresql://<username>:<password>@<neon-host>/<database>?sslmode=require
    ```
 4. **Provision Tables with `scripts/init_neon_db.py`:**
    Run from your local terminal with virtualenv active:
@@ -156,7 +156,7 @@ Enter these variables in **Render Backend Service -> Environment Variables**:
 
 | Variable Name | Sensitive? | Production Value | Description & Purpose |
 |---|---|---|---|
-| `DATABASE_URL` | **YES** | `postgresql://user:pass@ep-pooler.neon.tech/neondb?sslmode=require` | Pooled connection string to Neon PostgreSQL. |
+| `DATABASE_URL` | **YES** | `postgresql://<username>:<password>@<neon-host>/<database>?sslmode=require` | Pooled connection string to Neon PostgreSQL. |
 | `PYTHON_VERSION` | No | `3.12.8` | Enforces verified Python runtime version on Render. |
 | `AGENTSHIELD_LIVE_LLM` | No | `false` | Enforces fast, reproducible deterministic 5-stage evaluation without live Ollama daemon. |
 | `ENABLE_LIVE_LLM` | No | `false` | Alias flag ensuring zero external LLM dependencies. |

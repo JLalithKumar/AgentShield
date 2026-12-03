@@ -30,9 +30,41 @@ class Settings:
                     base.append(item)
         return base
     
-    # Execution
-    DEFAULT_TIMEOUT_SECONDS: int = 5
-    ENABLE_LIVE_LLM: bool = os.getenv("ENABLE_LIVE_LLM", "false").lower() == "true"
+    # Execution & Live AI Runtime
+    DEFAULT_TIMEOUT_SECONDS: int = int(os.getenv("DEFAULT_TIMEOUT_SECONDS", "90"))
+    ENABLE_LIVE_LLM: bool = os.getenv(
+        "AGENTSHIELD_LIVE_LLM", os.getenv("ENABLE_LIVE_LLM", "false")
+    ).lower() == "true"
+
+    # Provider Configuration (Credentials remain strictly server-side)
+    LLM_DEFAULT_PROVIDER: str = os.getenv("LLM_DEFAULT_PROVIDER", "ollama")
+    OLLAMA_BASE_URL: str = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
+    OLLAMA_MODEL: str = os.getenv("OLLAMA_MODEL", "qwen2.5:3b")
+    OLLAMA_TIMEOUT_SECONDS: float = float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "90"))
+    OLLAMA_NUM_CTX: int = int(os.getenv("OLLAMA_NUM_CTX", "4096"))
+    OLLAMA_KEEP_ALIVE: str = os.getenv("OLLAMA_KEEP_ALIVE", "15m")
+
+    GROQ_API_KEY: str = os.getenv("GROQ_API_KEY", "")
+    GROQ_BASE_URL: str = os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
+    GROQ_MODEL: str = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+    GROQ_TIMEOUT_SECONDS: float = float(os.getenv("GROQ_TIMEOUT_SECONDS", "45"))
+    LLM_MAX_RETRIES: int = int(os.getenv("LLM_MAX_RETRIES", "3"))
+
+    # SSRF Protection: explicit allowlist of permissible LLM hostnames
+    @property
+    def LLM_ALLOWED_HOSTS(self) -> List[str]:
+        base = ["localhost", "127.0.0.1", "host.docker.internal", "ollama", "api.groq.com"]
+        extra = os.getenv("LLM_ALLOWED_HOSTS", "")
+        for item in extra.split(","):
+            h = item.strip().lower()
+            if h and h not in base:
+                base.append(h)
+        return base
+
+    # Evaluation Orchestration
+    EVALUATION_MAX_CONCURRENCY: int = int(os.getenv("EVALUATION_MAX_CONCURRENCY", "2"))
+    EVALUATION_JOB_TIMEOUT_SECONDS: int = int(os.getenv("EVALUATION_JOB_TIMEOUT_SECONDS", "300"))
+    AGENT_DEFAULT_ENVIRONMENT: str = os.getenv("AGENT_DEFAULT_ENVIRONMENT", "sandbox")
 
     # Authentication & Session Security
     SESSION_COOKIE_NAME: str = "agentshield_session"
@@ -49,5 +81,7 @@ class Settings:
     RATE_LIMIT_REGISTER_WINDOW_SECONDS: int = int(os.getenv("RATE_LIMIT_REGISTER_WINDOW_SECONDS", "60"))
     RATE_LIMIT_EVALUATIONS_MAX: int = int(os.getenv("RATE_LIMIT_EVALUATIONS_MAX", "30"))
     RATE_LIMIT_EVALUATIONS_WINDOW_SECONDS: int = int(os.getenv("RATE_LIMIT_EVALUATIONS_WINDOW_SECONDS", "60"))
+    RATE_LIMIT_CHAT_MAX: int = int(os.getenv("RATE_LIMIT_CHAT_MAX", "60"))
+    RATE_LIMIT_CHAT_WINDOW_SECONDS: int = int(os.getenv("RATE_LIMIT_CHAT_WINDOW_SECONDS", "60"))
 
 settings = Settings()

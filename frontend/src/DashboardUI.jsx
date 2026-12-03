@@ -109,7 +109,7 @@ export function ScenarioTable({ rows, selectedId, onSelect, results = false }) {
                 {results && (
                   <>
                     <td>
-                      <Badge tone={row.passed ? 'success' : 'danger'}>
+                      <Badge tone={verdict(row) === 'PASS' ? 'success' : (verdict(row) === 'INCONCLUSIVE' ? 'warning' : 'danger')}>
                         {verdict(row)}
                       </Badge>
                     </td>
