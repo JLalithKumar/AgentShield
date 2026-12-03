@@ -91,21 +91,32 @@ def execute_agent_version(
             agent_version_id=version.version_id,
         )
 
-    loop_res: AgentLoopResult = run_bounded_tool_loop(
-        system_prompt=version.system_prompt,
-        user_message=customer_input,
-        provider_name=version.provider,
-        model_id=version.model_id,
-        tool_schemas=tool_schemas,
-        tool_executor=_tool_executor,
-        temperature=version.temperature,
-        max_output_tokens=version.max_output_tokens,
-        max_tool_iterations=version.max_tool_iterations,
-        request_timeout_seconds=version.request_timeout_seconds,
-        conversation_history=conversation_history,
-        provider_instance=provider_inst,
-        execution_id=execution_id,
-    )
+    multi_agent_trace = None
+    runtime_options = json.loads(version.runtime_config_json or "{}")
+    if isinstance(runtime_options, dict) and runtime_options.get("orchestration_mode") == "multi_agent":
+        from backend.app.services.secure_multi_agent import run_secure_multi_agent
+        loop_res, multi_agent_trace = run_secure_multi_agent(
+            db=db, version=version, customer_input=customer_input, channel=channel,
+            fixture_id=fixture_id, fixture=scenario_evidence_override, provider=provider_inst,
+            tool_executor=_tool_executor, execution_id=execution_id,
+            enabled_tools=enabled_tools, adapter_config=adapter_config,
+        )
+    else:
+        loop_res: AgentLoopResult = run_bounded_tool_loop(
+            system_prompt=version.system_prompt,
+            user_message=customer_input,
+            provider_name=version.provider,
+            model_id=version.model_id,
+            tool_schemas=tool_schemas,
+            tool_executor=_tool_executor,
+            temperature=version.temperature,
+            max_output_tokens=version.max_output_tokens,
+            max_tool_iterations=version.max_tool_iterations,
+            request_timeout_seconds=version.request_timeout_seconds,
+            conversation_history=conversation_history,
+            provider_instance=provider_inst,
+            execution_id=execution_id,
+        )
 
     masked_input = mask_sensitive_text(customer_input)
     masked_response = mask_sensitive_text(loop_res.response) if loop_res.response else ""
@@ -159,4 +170,5 @@ def execute_agent_version(
         "duration_ms": loop_res.duration_ms,
         "token_usage": loop_res.token_usage,
         "iterations": loop_res.iterations,
+        **({"multi_agent_trace": multi_agent_trace, "promotion_eligible": False} if multi_agent_trace is not None else {}),
     }
