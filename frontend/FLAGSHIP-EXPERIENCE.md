@@ -1,7 +1,7 @@
-# AgentShield — Flagship Frontend Experience Transformation
+﻿# AgentShield — Flagship Frontend Experience Transformation
 
-**Branch:** `feature/flagship-frontend`  
-**Theme:** *Intelligent Infrastructure — Precision, Trust & Control*  
+**Branch:** `feature/flagship-frontend`
+**Theme:** *Intelligent Infrastructure — Precision, Trust & Control*
 **Design Aesthetic:** Editorial light porcelain stages (`#FFFFFF` / `#FAF8FF` / `#F8FAFC`) paired with machined brushed-graphite (`#1E293B` / `#334155`) and anodized titanium (`#94A3B8` / `#CBD5E1`) 3D hardware, workspace-distinct accent coding, and tactile interactive task workflows.
 
 ---
