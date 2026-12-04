@@ -84,9 +84,16 @@ export default function WorkspaceHub({ user, onSwitchWorkspace, onGoHome, onSign
         </div>
 
         <section className="hub-lifecycle" aria-label="Workspace release lifecycle">
-          <Icon name="branch" size={18} />
+          <div className="hub-lifecycle-flow" aria-hidden="true">
+            <span className="hub-lifecycle-step is-studio">01 Build · AgentStudio</span>
+            <Icon name="arrow" size={14} />
+            <span className="hub-lifecycle-step is-shield">02 Verify · AgentShield</span>
+            <Icon name="arrow" size={14} />
+            <span className="hub-lifecycle-step is-novabank">03 Serve · NovaBank</span>
+          </div>
           <p className="hub-lifecycle-note">
-            Release lifecycle · Promotion to NovaBank requires passing AgentShield evaluation and explicit operator authorization.
+            <Icon name="branch" size={16} aria-hidden="true" />
+            <span>Release lifecycle · Promotion to NovaBank requires passing AgentShield evaluation and explicit operator authorization.</span>
           </p>
         </section>
       </main>

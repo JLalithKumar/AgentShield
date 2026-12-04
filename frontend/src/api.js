@@ -31,6 +31,7 @@ export const API_ENDPOINTS = {
   evaluationCancel: (runId) => `${API_BASE}/api/evaluations/${encodeURIComponent(runId)}/cancel`,
   health: `${API_BASE}/api/health`,
   scenarios: `${API_BASE}/api/scenarios`,
+  scenariosBenchmark: `${API_BASE}/api/scenarios/benchmark`,
   scenarioDetails: (id) => `${API_BASE}/api/scenarios/${encodeURIComponent(id)}`,
   agents: `${API_BASE}/api/agents`,
   agentDetails: (agentId) => `${API_BASE}/api/agents/${encodeURIComponent(agentId)}`,

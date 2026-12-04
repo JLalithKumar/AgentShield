@@ -17,8 +17,8 @@ function AIGuardianAssembly({ pointerRef, paused }) {
   const introRef = useRef(0);
 
   const resources = useMemo(() => {
-    const shadowTex = createContactShadowTexture(true);
-    const floorShader = createTechGridShader('#6366F1', '#06B6D4', 0.13);
+    const shadowTex = createContactShadowTexture(false);
+    const floorShader = createTechGridShader('#6366F1', '#0EA5E9', 0.14);
 
     const torsoPoints = [
       new THREE.Vector2(0.01, -0.62),
@@ -63,63 +63,64 @@ function AIGuardianAssembly({ pointerRef, paused }) {
     shadowGeo.rotateX(-Math.PI / 2);
 
     const shellMat = new THREE.MeshPhysicalMaterial({
-      color: '#536781',
-      roughness: 0.36,
-      metalness: 0.74,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.07,
+      color: '#1E293B',
+      roughness: 0.24,
+      metalness: 0.62,
+      clearcoat: 0.92,
+      clearcoatRoughness: 0.06,
     });
     const collarTrimMat = new THREE.MeshPhysicalMaterial({
-      color: '#93C5FD',
-      emissive: '#3B82F6',
-      emissiveIntensity: 0.22,
-      metalness: 0.45,
-      roughness: 0.22,
-      clearcoat: 0.65,
+      color: '#94A3B8',
+      emissive: '#4F46E5',
+      emissiveIntensity: 0.26,
+      metalness: 0.65,
+      roughness: 0.18,
+      clearcoat: 0.75,
     });
     const subtleSeamMat = new THREE.MeshPhysicalMaterial({
-      color: '#94A3B8',
-      metalness: 0.65,
-      roughness: 0.26,
+      color: '#CBD5E1',
+      metalness: 0.85,
+      roughness: 0.18,
     });
     const silverMat = new THREE.MeshPhysicalMaterial({
-      color: '#55687e',
+      color: '#94A3B8',
       metalness: 0.88,
-      roughness: 0.18,
-      clearcoat: 0.55,
+      roughness: 0.16,
+      clearcoat: 0.68,
     });
     const platformInnerMat = new THREE.MeshPhysicalMaterial({
-      color: '#22334c',
-      emissive: '#818CF8',
-      emissiveIntensity: 0.22,
-      roughness: 0.18,
-      clearcoat: 0.9,
+      color: '#334155',
+      emissive: '#4F46E5',
+      emissiveIntensity: 0.18,
+      metalness: 0.45,
+      roughness: 0.22,
+      clearcoat: 0.85,
     });
     const visorMat = new THREE.MeshPhysicalMaterial({
-      color: '#061021',
+      color: '#020617',
       roughness: 0.04,
-      metalness: 0.22,
+      metalness: 0.25,
       clearcoat: 1.0,
       clearcoatRoughness: 0.03,
     });
     const eyeMat = new THREE.MeshStandardMaterial({
       color: '#38BDF8',
       emissive: '#06B6D4',
-      emissiveIntensity: 1.1,
+      emissiveIntensity: 1.15,
       roughness: 0.12,
     });
     const emblemMat = new THREE.MeshStandardMaterial({
-      color: '#7DD3FC',
-      emissive: '#38BDF8',
-      emissiveIntensity: 0.65,
+      color: '#38BDF8',
+      emissive: '#0EA5E9',
+      emissiveIntensity: 0.72,
       roughness: 0.16,
     });
     const enclosureMat = new THREE.MeshPhysicalMaterial({
-      color: '#DBEAFE',
+      color: '#BAE6FD',
       transparent: true,
-      opacity: 0.024,
-      roughness: 0.05,
-      metalness: 0.04,
+      opacity: 0.11,
+      roughness: 0.06,
+      metalness: 0.02,
       clearcoat: 1.0,
       side: THREE.DoubleSide,
       depthWrite: false,
@@ -127,7 +128,7 @@ function AIGuardianAssembly({ pointerRef, paused }) {
     const shadowMat = new THREE.MeshBasicMaterial({
       map: shadowTex,
       transparent: true,
-      opacity: 0.54,
+      opacity: 0.48,
       depthWrite: false,
     });
 
@@ -236,7 +237,7 @@ function AIGuardianAssembly({ pointerRef, paused }) {
 
 export default function AuthSecurityScene({ pointerRef, paused, onReady }) {
   return (
-    <SceneCanvas camera={{ position: [1.02, 0.62, 4.65], fov: 33 }} lighting="cinematic" paused={paused} onReady={onReady}>
+    <SceneCanvas camera={{ position: [1.02, 0.62, 4.65], fov: 33 }} lighting="light-studio" paused={paused} onReady={onReady}>
       <AIGuardianAssembly pointerRef={pointerRef} paused={paused} />
     </SceneCanvas>
   );

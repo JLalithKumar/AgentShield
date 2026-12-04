@@ -163,14 +163,16 @@ describe('Three-Workspace Grand Finale Suite', () => {
     expect(await screen.findByRole('heading', { name: /^evaluation console$/i })).toBeInTheDocument();
   });
 
-  it('copies the full checksum from the Studio overview', async () => {
+  it('copies the full checksum and version identifier from the Studio overview', async () => {
     const user = userEvent.setup();
     const writeText = vi.spyOn(navigator.clipboard, 'writeText');
     stubSuiteApi();
     render(<App initialView="studio:overview" />);
     await user.click(await screen.findByRole('button', { name: 'Copy full configuration SHA-256' }));
     expect(writeText).toHaveBeenCalledWith(MOCK_ACTIVE_VERSION.config_hash);
-    expect(await screen.findByText('Copied')).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Copy version identifier' }));
+    expect(writeText).toHaveBeenCalledWith(MOCK_ACTIVE_VERSION.version_id);
+    expect(await screen.findAllByText('Copied')).toHaveLength(2);
   });
 
   it('creates an immutable candidate in AgentStudio and displays BLOCKED outcome from Release Gate', async () => {
@@ -313,7 +315,7 @@ describe('Three-Workspace Grand Finale Suite', () => {
     expect(screen.getByRole('heading', { name: /intelligence changes\. trust must remain verifiable\./i })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /make every ai agent release an evidence-backed decision\./i })).toBeInTheDocument();
 
-    const demoRegion = screen.getByRole('region', { name: /interactive release gate demonstration/i });
+    const demoRegion = screen.getByRole('region', { name: /interactive release gate evaluator/i });
     expect(demoRegion).toHaveTextContent(/BLOCK · Promotion Denied/i);
 
     await user.click(screen.getByRole('tab', { name: /^ALLOW$/i }));

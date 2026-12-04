@@ -178,6 +178,7 @@ export default function WorkspaceShell({
               <button
                 key={id}
                 type="button"
+                title={sidebarCollapsed ? name : undefined}
                 onClick={() => choose(id)}
                 aria-label={name}
                 aria-current={id === view ? 'page' : undefined}
@@ -250,7 +251,7 @@ export default function WorkspaceShell({
           </div>
 
           <div className="topbar-actions">
-            <div className="environment" role="status" aria-label="System environment">
+            <div className="environment" role="status" aria-label="System environment" data-ws={workspace}>
               <span>{workspace === 'novabank' ? 'Synthetic Banking' : 'Controlled Sandbox'}</span>
             </div>
 

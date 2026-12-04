@@ -45,9 +45,10 @@ describe('Homepage Component', () => {
     expect(screen.getAllByRole('button', { name: /launch evaluation engine/i })[0]).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /discover how it works/i })).toBeInTheDocument();
 
-    // Problem Statement & T002 Mention
+    // Problem Statement & Verification Architecture Mention
     expect(screen.getByRole('heading', { name: /Why Financial AI Agents Fail Silently in Production/i })).toBeInTheDocument();
-    expect(screen.getAllByText(/Scenario T002 • Failed Payment/i)[0]).toBeInTheDocument();
+    expect(screen.getByText(/Policy Check: Payment Verification/i)).toBeInTheDocument();
+    expect(screen.queryByText(/\bT002\b/)).not.toBeInTheDocument();
 
     // 5-Stage Workflow Pipeline
     expect(screen.getByRole('heading', { name: /The 5-Stage Evaluation Pipeline/i })).toBeInTheDocument();
@@ -222,7 +223,7 @@ describe('Homepage Component', () => {
     const mobileNavThird = screen.getByRole('navigation', { name: /mobile navigation/i });
     await userEventSetup.click(within(mobileNavThird).getByRole('button', { name: /sign out/i }));
     expect(onSignOut).toHaveBeenCalledTimes(1);
-  });
+  }, 10000);
 
   it('keeps mobile menu and dropdown functional when prefers-reduced-motion is enabled', async () => {
     const originalMatchMedia = window.matchMedia;

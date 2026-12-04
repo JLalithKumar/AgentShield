@@ -203,20 +203,21 @@ const EXPERIMENT_PRESETS = {
   },
 };
 
-function ConfigHash({ value }) {
+function CopyableIdentifier({ value, ariaLabel = 'Copy identifier', truncate = false }) {
   const [feedback, setFeedback] = useState('');
   async function copy() {
     try {
       await navigator.clipboard.writeText(value);
       setFeedback('Copied');
     } catch {
-      setFeedback('Select and copy the full hash below.');
+      setFeedback('Select and copy below.');
     }
   }
   if (!value) return <span>Unavailable</span>;
+  const display = truncate && value.length > 22 ? `${value.slice(0, 12)}…${value.slice(-8)}` : value;
   return <div className="config-hash">
-    <code title={value}>{value.slice(0, 12)}…{value.slice(-8)}</code>
-    <button type="button" className="secondary" onClick={copy} aria-label="Copy full configuration SHA-256">Copy</button>
+    <code title={value}>{display}</code>
+    <button type="button" className="secondary" onClick={copy} aria-label={ariaLabel}>Copy</button>
     {feedback && <span role="status">{feedback}</span>}
     {feedback.startsWith('Select') && <code className="hash-full">{value}</code>}
   </div>;
@@ -758,9 +759,10 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
               </header>
               {activeVersion ? (
                 <div className="debug-kv">
-                  <div><small>Version ID</small><code>{activeVersion.version_id}</code></div>
+                  <div><small>Version ID</small><CopyableIdentifier key={`id-${activeVersion.version_id}`} value={activeVersion.version_id} ariaLabel="Copy version identifier" /></div>
                   <div><small>Version Label</small><strong>{activeVersion.version_label}</strong></div>
-                  <div><small>Config SHA-256</small><ConfigHash key={activeVersion.config_hash} value={activeVersion.config_hash} /></div>
+                  <div><small>Config SHA-256</small><CopyableIdentifier key={activeVersion.config_hash} value={activeVersion.config_hash} truncate ariaLabel="Copy full configuration SHA-256" /></div>
+                  <div><small>Orchestration Mode</small><Badge tone={isMultiAgent(activeVersion) ? 'warning' : 'blue'}>{isMultiAgent(activeVersion) ? 'MULTI-AGENT (EVAL ONLY)' : 'SINGLE AGENT'}</Badge></div>
                   <div><small>Provider / Model</small><span>{activeVersion.provider} / {activeVersion.model_id}</span></div>
                   <div><small>Tools Enabled</small><span>{(activeVersion.enabled_tools || []).join(', ')}</span></div>
                   <div><small>Tool Adapter</small><span>{activeVersion.tool_adapter_config?.adapter_mode || 'authoritative'}</span></div>
@@ -830,7 +832,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
             </div>
 
             <div className="candidate-settings">
-            <fieldset><legend>Version and model</legend>
+            <fieldset><legend>01 · Identity &amp; Model Binding</legend>
               <label>
                 Candidate Version Label
                 <input
@@ -871,7 +873,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
               </label>
 
             </fieldset>
-            <fieldset><legend>Runtime and limits</legend>
+            <fieldset><legend>02 · Runtime &amp; Orchestration</legend>
               <label>
                 Runtime Orchestration
                 <select value={isMultiAgent(draft) ? 'multi_agent' : 'single_agent'} onChange={(e) => {
@@ -941,7 +943,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
 
             <div style={{ marginTop: '14px' }}>
               <label>
-                System Prompt
+                <span className="studio-section-kicker">03 · System Instructions</span>
                 <textarea
                   className="prompt-editor"
                   spellCheck={false}
@@ -955,7 +957,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
 
             <div style={{ marginTop: '14px' }}>
               <strong style={{ display: 'block', fontSize: '13px', marginBottom: '8px' }}>
-                Connected Banking Sandbox Tools (Read-Only Allowlist)
+                04 · Authorized Banking Tool Allowlist (Read-Only)
               </strong>
               <div className="checkbox-grid">
                 {toolsCatalog.map((tool) => {

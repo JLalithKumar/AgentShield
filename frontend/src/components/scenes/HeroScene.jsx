@@ -71,6 +71,7 @@ export default function HeroScene() {
               aria-pressed={selectedNode?.id === node.id}
               className={`hero-mod-chip ${node.pos} ${selectedNode?.id === node.id ? 'is-selected' : ''}`}
               onClick={() => setSelectedNode(node)}
+              onMouseEnter={() => setSelectedNode(node)}
             >
               {node.id}
             </button>

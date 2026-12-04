@@ -59,9 +59,9 @@ function IntelligenceCoreAssembly({ pointerRef, paused, selected, onInspect, mar
 
   const resources = useMemo(() => {
     const pcbTex = createCircuitBoardTexture('dark');
-    const shadowTex = createContactShadowTexture(true);
-    const gridShader = createTechGridShader('#668898', '#597a91', 0.17);
-    const pathShaders = MODULE_SPECS.map(m => createEnergyPathShader(m.base, m.pulse, 0.52, m.reverse));
+    const shadowTex = createContactShadowTexture(false);
+    const gridShader = createTechGridShader('#6366F1', '#0EA5E9', 0.16);
+    const pathShaders = MODULE_SPECS.map(m => createEnergyPathShader(m.base, m.pulse, 0.56, m.reverse));
 
     // Central AI Processing Core geometries
     const outerChassisGeo = new THREE.ExtrudeGeometry(createRoundedRectShape(2.15, 2.15, 0.3), {
@@ -131,82 +131,82 @@ function IntelligenceCoreAssembly({ pointerRef, paused, selected, onInspect, mar
     });
     const tubeGeos = curves.map(c => new THREE.TubeGeometry(c, 32, 0.024, 8, false));
 
-    // Anodized chassis, etched PCB and suspended optical cover.
+    // Precision-machined brushed graphite chassis, anodized titanium trim, etched PCB & optical glass cover.
     const chassisMetalMat = new THREE.MeshPhysicalMaterial({
-      color: '#51637d',
-      metalness: 0.85,
-      roughness: 0.2,
-      clearcoat: 0.55,
+      color: '#1E293B',
+      metalness: 0.78,
+      roughness: 0.24,
+      clearcoat: 0.65,
     });
     const silverMat = new THREE.MeshPhysicalMaterial({
-      color: '#8195ae',
+      color: '#94A3B8',
       metalness: 0.88,
-      roughness: 0.16,
-      clearcoat: 0.55,
+      roughness: 0.18,
+      clearcoat: 0.6,
     });
     const frontLedMat = new THREE.MeshStandardMaterial({
       color: '#38BDF8',
       emissive: '#4F46E5',
-      emissiveIntensity: 1.05,
-      roughness: 0.15,
+      emissiveIntensity: 0.95,
+      roughness: 0.14,
     });
     const frostDeckMat = new THREE.MeshPhysicalMaterial({
-      color: '#253550',
-      metalness: 0.06,
-      roughness: 0.18,
-      clearcoat: 1.0,
+      color: '#334155',
+      metalness: 0.28,
+      roughness: 0.26,
+      clearcoat: 0.85,
     });
     const indigoAccentMat = new THREE.MeshPhysicalMaterial({
-      color: '#818CF8',
-      emissive: '#6366F1',
-      emissiveIntensity: 0.25,
-      metalness: 0.12,
+      color: '#6366F1',
+      emissive: '#4F46E5',
+      emissiveIntensity: 0.3,
+      metalness: 0.18,
       roughness: 0.2,
       clearcoat: 0.85,
     });
     const whiteCeramicMat = new THREE.MeshPhysicalMaterial({
-      color: '#687e9a',
-      metalness: 0.04,
-      roughness: 0.16,
+      color: '#F8FAFC',
+      metalness: 0.06,
+      roughness: 0.15,
       clearcoat: 1.0,
     });
     const moduleChassisMat = new THREE.MeshPhysicalMaterial({
-      color: '#8195ae',
-      metalness: 0.62,
-      roughness: 0.25,
-      clearcoat: 0.4,
+      color: '#334155',
+      metalness: 0.68,
+      roughness: 0.22,
+      clearcoat: 0.55,
     });
     const pcbMat = new THREE.MeshPhysicalMaterial({
       map: pcbTex,
       roughness: 0.24,
-      metalness: 0.06,
+      metalness: 0.12,
       clearcoat: 0.85,
     });
     const glassMat = new THREE.MeshPhysicalMaterial({
-      color: '#42678f',
+      color: '#BAE6FD',
       transparent: true,
-      opacity: 0.38,
+      opacity: 0.32,
       roughness: 0.06,
       metalness: 0.04,
       clearcoat: 1.0,
       depthWrite: false,
     });
     const emblemGlowMat = new THREE.MeshStandardMaterial({
-      color: '#7DD3FC',
-      emissive: '#38BDF8',
-      emissiveIntensity: 0.85,
+      color: '#38BDF8',
+      emissive: '#0EA5E9',
+      emissiveIntensity: 0.78,
       roughness: 0.14,
     });
     const channelGlowMat = new THREE.MeshStandardMaterial({
-      color: '#142346',
-      emissive: '#334b97',
-      emissiveIntensity: 0.25,
+      color: '#4F46E5',
+      emissive: '#6366F1',
+      emissiveIntensity: 0.45,
       roughness: 0.18,
     });
     const shadowMat = new THREE.MeshBasicMaterial({
       map: shadowTex,
       transparent: true,
-      opacity: 0.56,
+      opacity: 0.52,
       depthWrite: false,
     });
 
@@ -343,7 +343,7 @@ function IntelligenceCoreAssembly({ pointerRef, paused, selected, onInspect, mar
       {/* 6 Distinct Connected Ecosystem Modules */}
       {MODULE_SPECS.map((mod, idx) => (
         <group key={mod.id} position={mod.pos} onClick={event => { event.stopPropagation(); onInspect(mod.id); }}>
-          {selected === mod.id && <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.06, 0]}><ringGeometry args={[0.56, 0.59, 48]} /><meshBasicMaterial color="#aaf2ff" /></mesh>}
+          {selected === mod.id && <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.06, 0]}><ringGeometry args={[0.56, 0.59, 48]} /><meshBasicMaterial color="#4F46E5" /></mesh>}
           <mesh geometry={resources.modBaseGeo} material={resources.moduleChassisMat} />
 
           {mod.id === 'studio' && (
@@ -401,7 +401,7 @@ function IntelligenceCoreAssembly({ pointerRef, paused, selected, onInspect, mar
 
 export default function EcosystemScene({ pointerRef, paused, onReady, selected, onInspect, markers }) {
   return (
-    <SceneCanvas camera={{ position: [0, 4.45, 5.8], fov: 34 }} lighting="cinematic" paused={paused} onReady={onReady}>
+    <SceneCanvas camera={{ position: [0, 4.45, 5.8], fov: 34 }} lighting="light-studio" paused={paused} onReady={onReady}>
       <IntelligenceCoreAssembly pointerRef={pointerRef} paused={paused} selected={selected} onInspect={onInspect} markers={markers} />
     </SceneCanvas>
   );
