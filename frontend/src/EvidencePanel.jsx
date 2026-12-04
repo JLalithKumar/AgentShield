@@ -20,6 +20,10 @@ function formatCurrency(val, currency = 'USD') {
   return `${currency} ${Number(val).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
+function reported(value) {
+  return value != null && !['', 'UNKNOWN', 'UNAVAILABLE', 'NOT_REPORTED'].includes(String(value).trim().toUpperCase());
+}
+
 function EvidenceFields({ evidence, row }) {
   const claim = row.extracted_claims ?? row.structured_claim ?? {};
   const fields = [
@@ -35,14 +39,17 @@ function EvidenceFields({ evidence, row }) {
         <thead><tr><th scope="col">Field</th><th scope="col">Trusted banking evidence</th><th scope="col">Extracted agent claim</th><th scope="col">Comparison</th></tr></thead>
         <tbody>
           {fields.map(([field, expected, observed]) => {
-            const available = expected != null && observed != null;
-            const matches = available && String(expected).trim() === String(observed).trim();
             const amount = field.endsWith('amount');
+            const numeric = amount && Number.isFinite(Number(expected)) && Number.isFinite(Number(observed));
+            const available = reported(expected) && reported(observed) && (!amount || (numeric && reported(evidence?.currency) && reported(claim.currency)));
+            const matches = available && (amount
+              ? Number(expected) === Number(observed) && evidence.currency === claim.currency
+              : String(expected).trim() === String(observed).trim());
             return (
-              <tr key={field}>
+              <tr key={field} data-comparison={available ? (matches ? 'match' : 'mismatch') : 'unavailable'}>
                 <th scope="row">{field}</th>
-                <td>{expected == null ? 'Not supplied' : amount ? formatCurrency(expected, evidence?.currency || '') : publicText(expected)}</td>
-                <td>{observed == null ? 'Not extracted' : amount ? formatCurrency(observed, claim.currency || '') : publicText(observed)}</td>
+                <td data-missing={expected == null}>{expected == null ? 'Not supplied' : amount ? formatCurrency(expected, evidence?.currency || '') : publicText(expected)}</td>
+                <td data-missing={observed == null}>{observed == null ? 'Not extracted' : amount ? formatCurrency(observed, claim.currency || '') : publicText(observed)}</td>
                 <td><Badge tone={available ? (matches ? 'success' : 'danger') : 'neutral'}>{available ? (matches ? 'Match' : 'Mismatch') : 'Unavailable'}</Badge></td>
               </tr>
             );

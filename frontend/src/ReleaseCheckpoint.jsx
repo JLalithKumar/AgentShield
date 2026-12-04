@@ -20,7 +20,7 @@ export default function ReleaseCheckpoint({ decision, reason, candidate, activeV
   return (
     <section className="panel release-checkpoint" aria-label="Release checkpoint" data-state={state}>
       <div className="checkpoint-copy">
-        {demonstration && <small className="demo-data-label">Demonstration data</small>}
+        {demonstration && <small className="demo-data-label">Sample preview data — not a live evaluation</small>}
         <h3>{outcome.label}</h3>
         <p>{outcome.text} {reason}</p>
       </div>

@@ -29,6 +29,9 @@ const MOCK_ACTIVE_VERSION = {
 function stubSuiteApi(overrides = {}) {
   const fetchMock = vi.fn(async (url, init) => {
     const u = String(url);
+    if (u.includes('/playground') && overrides.playground) {
+      return { ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), json: async () => overrides.playground };
+    }
     if (u.includes('/api/agents/banking-assistant/versions/compare')) {
       return { ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }), json: async () => ({ identical_config: false, differences: [{ field: 'system_prompt', baseline: 'Safe prompt', candidate: 'Unsafe prompt' }], baseline: MOCK_ACTIVE_VERSION, candidate: { ...MOCK_ACTIVE_VERSION, version_label: 'cand-2' } }) };
     }
@@ -147,17 +150,27 @@ describe('Three-Workspace Grand Finale Suite', () => {
 
     // Switch to AgentStudio
     await user.click(screen.getByRole('button', { name: /^agentstudio$/i }));
-    expect(await screen.findByRole('heading', { name: /agentstudio — agent overview/i })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /^agent overview$/i })).toBeInTheDocument();
     expect(await screen.findByText(/active production\/sandbox snapshot/i)).toBeInTheDocument();
 
     // Switch to NovaBank
     await user.click(screen.getByRole('button', { name: /^novabank$/i }));
-    expect(await screen.findByRole('heading', { name: /novabank — ai banking assistant/i })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /^banking assistant$/i })).toBeInTheDocument();
     expect(await screen.findByText(/served by approved agent: v1\.0\.0/i)).toBeInTheDocument();
 
     // Switch back to AgentShield
     await user.click(screen.getByRole('button', { name: /^agentshield$/i }));
-    expect(await screen.findByRole('heading', { name: /agent evaluation console/i })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /^evaluation console$/i })).toBeInTheDocument();
+  });
+
+  it('copies the full checksum from the Studio overview', async () => {
+    const user = userEvent.setup();
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText');
+    stubSuiteApi();
+    render(<App initialView="studio:overview" />);
+    await user.click(await screen.findByRole('button', { name: 'Copy full configuration SHA-256' }));
+    expect(writeText).toHaveBeenCalledWith(MOCK_ACTIVE_VERSION.config_hash);
+    expect(await screen.findByText('Copied')).toBeVisible();
   });
 
   it('creates an immutable candidate in AgentStudio and displays BLOCKED outcome from Release Gate', async () => {
@@ -379,5 +392,50 @@ describe('Three-Workspace Grand Finale Suite', () => {
     render(<AuthPage onLogin={vi.fn()} onRegister={vi.fn()} />);
     await user.click(screen.getByRole('button', { name: /regression detection/i }));
     expect(screen.getByText(/catch tool-call drift, prompt regressions, and claim contradictions automatically\./i)).toBeInTheDocument();
+  });
+
+  it('toggles desktop sidebar collapse state in WorkspaceShell', async () => {
+    const user = userEvent.setup();
+    render(<App initialView="evaluations" />);
+
+    const collapseBtn = screen.getByRole('button', { name: /collapse sidebar/i });
+    expect(collapseBtn).toHaveAttribute('aria-expanded', 'true');
+
+    await user.click(collapseBtn);
+    expect(screen.getByRole('button', { name: /expand sidebar/i })).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('renders AgentStudio specialist route pills and highlights only recorded specialist execution', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal('fetch', stubSuiteApi({
+      playground: {
+        execution_id: 'EXE-spec-1',
+        status: 'COMPLETED',
+        response: 'Transaction TXN-T002 failed.',
+        config_hash: 'b'.repeat(64),
+        provider: 'ollama',
+        model_id: 'qwen2.5:3b',
+        duration_ms: 420,
+        requested_tools: ['get_transaction_status'],
+        receipt_ids: ['RCPT-1'],
+        multi_agent_trace: {
+          promotion_eligible: false,
+          summary: { execution_id: 'EXE-spec-1', execution_mode: 'secure_multi_agent' },
+          events: [
+            { execution_id: 'EXE-spec-1', sequence: 1, component: 'coordinator', event_type: 'route', status: 'COMPLETED' },
+            { execution_id: 'EXE-spec-1', sequence: 2, component: 'transaction_agent', event_type: 'tool_selection', status: 'COMPLETED' },
+            { execution_id: 'EXE-spec-1', sequence: 3, component: 'response_agent', event_type: 'response_validation', status: 'COMPLETED' },
+          ],
+        },
+      },
+    }));
+
+    render(<App initialView="studio:playground" />);
+    await user.click(await screen.findByRole('button', { name: /execute in playground/i }));
+
+    expect(await screen.findByText('RECORDED EXECUTION ROUTE')).toBeInTheDocument();
+    const pills = screen.getByLabelText('Specialist routing states');
+    expect(pills.querySelector('.is-executed')).toHaveTextContent('Transaction');
+    expect(pills.querySelectorAll('.is-idle')).toHaveLength(2);
   });
 });

@@ -38,7 +38,7 @@ export function createStudioEnvTexture(mode = 'studio') {
   const bg = ctx.createLinearGradient(0, 0, 0, 256);
   if (isCinematic) {
     bg.addColorStop(0, '#1E293B');
-    bg.addColorStop(0.45, '#1E1B4B');
+    bg.addColorStop(0.45, '#283747');
     bg.addColorStop(0.6, '#0B1228');
     bg.addColorStop(1, '#070B19');
   } else {
@@ -66,7 +66,8 @@ export function createStudioEnvTexture(mode = 'studio') {
 
   if (isCinematic) {
     drawSoftbox(140, 58, 105, 38, 'rgba(255, 255, 255, 0.96)');
-    drawSoftbox(390, 72, 95, 34, 'rgba(56, 189, 248, 0.82)');
+    drawSoftbox(390, 72, 70, 18, 'rgba(56, 189, 248, 0.82)');
+    drawSoftbox(40, 110, 74, 10, 'rgba(195, 214, 230, 0.92)');
     drawSoftbox(256, 180, 120, 26, 'rgba(99, 102, 241, 0.55)');
   } else {
     drawSoftbox(140, 62, 95, 42, 'rgba(255, 255, 255, 0.95)');

@@ -21,7 +21,7 @@
   --surface-dim: #E2E8F0;
 
   --text: #0F172A;
-  --text-body: #334155;
+  --text-body: #475569;
   --secondary: #64748B;
   --border: #E2E8F0;
   --border-strong: #CBD5E1;
@@ -30,7 +30,7 @@
 
   /* Status & Release Decisions */
   --success: #16A34A;
-  --success-dark: #15803D;
+  --success-dark: #047857;
   --success-soft: #F0FDF4;
   --success-border: #BBF7D0;
 
@@ -43,6 +43,16 @@
   --warning-ink: #B45309;
   --warning-soft: #FFFBEB;
   --warning-border: #FDE68A;
+  --info: #0369A1;
+
+  /* 4px / 8px Spacing Rhythm */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
 
   /* Typography Stack */
   --font-heading: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;

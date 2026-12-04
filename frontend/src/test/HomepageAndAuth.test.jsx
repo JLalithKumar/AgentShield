@@ -51,7 +51,8 @@ describe('Homepage Component', () => {
 
     // 5-Stage Workflow Pipeline
     expect(screen.getByRole('heading', { name: /The 5-Stage Evaluation Pipeline/i })).toBeInTheDocument();
-    expect(screen.getByText(/32 Synthetic Scenarios/i)).toBeInTheDocument();
+    expect(screen.getByText(/Structured Scenario Suite/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Visionet|Techthon|Code Battalions/i)).not.toBeInTheDocument();
     expect(screen.getByText(/Record 9 Observable Steps/i)).toBeInTheDocument();
     expect(screen.getByText(/Validate Against Tools/i)).toBeInTheDocument();
     expect(screen.getByText(/Version Regression Engine/i)).toBeInTheDocument();
@@ -419,7 +420,7 @@ describe('App Authentication Guards and User Isolation', () => {
 
     render(<App initialView="evaluations" initialUser={authenticatedUser} />);
 
-    expect(screen.getByRole('heading', { name: 'Agent Evaluation Console' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Evaluation Console' })).toBeInTheDocument();
     expect(screen.getByText('jane@agentshield.ai')).toBeInTheDocument();
 
     // Click Sign Out

@@ -7,6 +7,7 @@ import EvaluationConsole from '../EvaluationConsole';
 import ReleaseCheckpoint from '../ReleaseCheckpoint';
 import TraceExplorer from '../TraceExplorer';
 import HeroScene from '../components/scenes/HeroScene';
+import { SCENARIOS } from '../demoResults';
 
 afterEach(() => {
   cleanup();
@@ -79,6 +80,16 @@ describe('Grand Finale interaction regressions', () => {
     rerender(<ReleaseCheckpoint decision="ALLOW" candidate="v2" activeVersion="v2" promoted />);
     expect(checkpoint).toHaveAttribute('data-state', 'PROMOTED');
     expect(within(checkpoint).getByText('Promotion confirmed')).toBeVisible();
+  });
+
+  it('distinguishes unverified status from a contradiction and compares monetary units', () => {
+    const row = { ...scenario, agent_claim: 'UNKNOWN',
+      extracted_claims: { status: 'UNKNOWN', amount_transferred: 0, currency: 'USD' } };
+    const run = { run_id: 'comparison', release_decision: 'REVIEW', results: [row] };
+    render(<TraceExplorer run={run} selected={row} source="api" />);
+    const comparison = within(screen.getByRole('region', { name: 'Banking evidence and agent claim comparison' }));
+    expect(within(comparison.getByRole('row', { name: /transaction status/i })).getByText('Unavailable')).toBeVisible();
+    expect(within(comparison.getByRole('row', { name: /transferred amount/i })).getByText('Mismatch')).toBeVisible();
   });
 
   it('replays ordered recorded events and redacts secret fields and private reasoning', async () => {
@@ -183,5 +194,43 @@ describe('Grand Finale interaction regressions', () => {
     render(<HeroScene />);
     expect(screen.getByTestId('ecosystem-scene-fallback')).toBeInTheDocument();
     expect(getContext).toHaveBeenCalledWith('webgl2', expect.any(Object));
+  });
+
+  it('removes competition branding and synchronizes product titles and disclosures across workspaces', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 503, json: async () => ({}) })));
+
+    const { unmount } = render(<App initialView="home" />);
+    expect(document.title).toBe('AgentShield — AI Agent Safety & Release Governance');
+    expect(document.body.textContent).not.toMatch(/visionet|techthon|code battalions|prototype/i);
+    unmount();
+
+    render(<App initialView="workspaces" />);
+    expect(document.title).toBe('Workspaces | AgentShield');
+    expect(document.body.textContent).not.toMatch(/visionet|techthon|code battalions|prototype/i);
+
+    await user.click(within(screen.getByRole('main')).getByRole('button', { name: /open agentstudio/i }));
+    expect(document.title).toBe('Agent Overview | AgentStudio');
+    expect(document.body.textContent).not.toMatch(/visionet|techthon|code battalions|prototype/i);
+
+    await user.click(screen.getByRole('button', { name: /^novabank$/i }));
+    expect(document.title).toBe('Banking Assistant | NovaBank');
+    expect(screen.getByText(/synthetic banking environment · non-custodial records only/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /^agentshield$/i }));
+    expect(document.title).toBe('Evaluation Console | AgentShield');
+  });
+
+  it('uses dynamic scenario counts and subset policy copy without demo policy wording in EvaluationConsole', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 503, json: async () => ({}) })));
+    render(<EvaluationConsole candidate="v1.1" onRunComplete={vi.fn()} navigate={vi.fn()} />);
+
+    expect(screen.getByRole('tab', { name: `Deterministic Suite (${SCENARIOS.length})` })).toBeInTheDocument();
+    await user.click(screen.getByRole('tab', { name: 'Live Agent Evaluation (LLM + Tools)' }));
+
+    expect(screen.getByRole('option', { name: 'Quick Sandbox Suite (6 risk scenarios — subset policy)' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: `Full Banking Suite (${SCENARIOS.length} scenarios)` })).toBeInTheDocument();
+    expect(screen.queryByText(/demo policy/i)).not.toBeInTheDocument();
   });
 });

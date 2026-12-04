@@ -22,9 +22,9 @@ function GatePipeline({ color, promoted, paused }) {
     const headerGeo = new THREE.BoxGeometry(0.45, 0.12, 1.5);
     const packetGeo = new THREE.BoxGeometry(0.24, 0.24, 0.24);
 
-    const deckMat = new THREE.MeshStandardMaterial({ color: '#EEF2FF', roughness: 0.75, metalness: 0.05 });
+    const deckMat = new THREE.MeshStandardMaterial({ color: '#314258', roughness: 0.46, metalness: 0.55 });
     const trackMat = new THREE.MeshStandardMaterial({ color: '#CBD5E1', roughness: 0.45, metalness: 0.15 });
-    const candidateMat = new THREE.MeshStandardMaterial({ color: '#FFFFFF', roughness: 0.35, metalness: 0.08 });
+    const candidateMat = new THREE.MeshStandardMaterial({ color: '#879bb5', roughness: 0.35, metalness: 0.65 });
     const pillarMat = new THREE.MeshStandardMaterial({ color: '#94A3B8', roughness: 0.4, metalness: 0.2 });
 
     return {
@@ -95,7 +95,7 @@ export default function ReleaseGateScene({ color, promoted, paused, onReady }) {
     return () => clearTimeout(timer);
   }, [paused, settled]);
   return (
-    <SceneCanvas camera={{ position: [0, 0.55, 5.6], fov: 32 }} lighting="checkpoint" paused={paused || settled} onReady={onReady}>
+    <SceneCanvas camera={{ position: [0, 0.55, 5.6], fov: 32 }} lighting="cinematic" paused={paused || settled} onReady={onReady}>
       <GatePipeline color={color} promoted={promoted} paused={paused || settled} />
     </SceneCanvas>
   );

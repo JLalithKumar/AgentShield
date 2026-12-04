@@ -55,9 +55,9 @@ export default function SceneCanvas({ camera, orthographic = false, lighting = '
         }
       }}
     >
-      {isCinematicDark && <color attach="background" args={['#0B1228']} />}
+      {isCinematicDark && <color attach="background" args={['#0d192c']} />}
       {isCinematicDark
-        ? <fogExp2 attach="fog" args={['#0B1228', 0.045]} />
+        ? <fogExp2 attach="fog" args={['#0d192c', 0.023]} />
         : <fogExp2 attach="fog" args={['#F5F7FF', 0.025]} />}
 
       <StudioEnvironment mode={isCinematicDark ? 'cinematic' : 'studio'} />
@@ -66,14 +66,14 @@ export default function SceneCanvas({ camera, orthographic = false, lighting = '
       <hemisphereLight
         args={[
           isCinematicDark ? '#E0E7FF' : '#FFFFFF',
-          isCinematicDark ? '#0B1228' : '#CBD5E1',
+          isCinematicDark ? '#0d192c' : '#CBD5E1',
           isCinematicDark ? 0.48 : 0.58,
         ]}
       />
       {/* Key light */}
-      <directionalLight position={[5.2, 7.2, 5.5]} intensity={isCinematicDark ? 2.25 : 2.1} color="#FFFFFF" />
+      <directionalLight position={[-2.8, 6.6, 4.2]} intensity={isCinematicDark ? 2.6 : 2.1} color="#FFFFFF" />
       {/* Cool blue/indigo rim light */}
-      <directionalLight position={[-5.4, 3.6, -4.5]} intensity={isCinematicDark ? 1.85 : 1.4} color={isCinematicDark ? '#38BDF8' : '#4F46E5'} />
+      <directionalLight position={[4.6, 3.8, -2.9]} intensity={isCinematicDark ? 2.15 : 1.4} color={isCinematicDark ? '#38BDF8' : '#4F46E5'} />
       {/* Restrained cyan accent light */}
       <directionalLight position={[0.5, 2.2, -6.2]} intensity={isCinematicDark ? 1.05 : 0.85} color={isCinematicDark ? '#6366F1' : '#06B6D4'} />
 

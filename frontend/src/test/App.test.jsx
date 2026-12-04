@@ -64,7 +64,7 @@ describe('AgentShield evaluation console', () => {
   it('starts with the evaluation console and v1.1 selected', () => {
     render(<App />);
 
-    expect(screen.getByRole('heading', { name: 'Agent Evaluation Console' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Evaluation Console' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Ready for your first evaluation' })).toBeInTheDocument();
     expect(screen.getByRole('combobox', { name: /candidate agent/i })).toHaveValue('v1.1');
     expect(screen.getByRole('button', { name: /^run evaluation$/i })).toBeEnabled();

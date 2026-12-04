@@ -5,12 +5,7 @@ import SceneCanvas from '../scenes/SceneCanvas';
 import { buildShieldShape } from '../scenes/shieldGeometry';
 import { createContactShadowTexture, createTechGridShader } from '../scenes/studioMaterials';
 
-/**
- * Light-Themed AI Guardian (Three.js scene for Authentication).
- * Sculpted white ceramic robot body with sky-blue AgentShield chest emblem,
- * glossy dark visor with blinking cyan eyes, illuminated circular brushed-silver
- * & lavender-blue pedestal, and translucent glass protective enclosure.
- */
+/** The guardian shares the architectural stage lighting and tracks inspection gestures. */
 function AIGuardianAssembly({ pointerRef, paused }) {
   const floorMeshRef = useRef(null);
   const bodyGroupRef = useRef(null);
@@ -22,7 +17,7 @@ function AIGuardianAssembly({ pointerRef, paused }) {
   const introRef = useRef(0);
 
   const resources = useMemo(() => {
-    const shadowTex = createContactShadowTexture(false);
+    const shadowTex = createContactShadowTexture(true);
     const floorShader = createTechGridShader('#6366F1', '#06B6D4', 0.13);
 
     const torsoPoints = [
@@ -48,7 +43,7 @@ function AIGuardianAssembly({ pointerRef, paused }) {
     earAccentGeo.rotateY(Math.PI / 2);
     const eyeGeo = new THREE.CapsuleGeometry(0.048, 0.072, 10, 18);
 
-    const emblemGeo = new THREE.ExtrudeGeometry(buildShieldShape(0.20), {
+    const emblemGeo = new THREE.ExtrudeGeometry(buildShieldShape(0.145), {
       depth: 0.025, bevelEnabled: true, bevelThickness: 0.008, bevelSize: 0.008, bevelSegments: 3, curveSegments: 14,
     });
     emblemGeo.center();
@@ -67,10 +62,10 @@ function AIGuardianAssembly({ pointerRef, paused }) {
     const shadowGeo = new THREE.PlaneGeometry(3.7, 3.7);
     shadowGeo.rotateX(-Math.PI / 2);
 
-    const ceramicMat = new THREE.MeshPhysicalMaterial({
-      color: '#FFFFFF',
-      roughness: 0.15,
-      metalness: 0.04,
+    const shellMat = new THREE.MeshPhysicalMaterial({
+      color: '#536781',
+      roughness: 0.36,
+      metalness: 0.74,
       clearcoat: 1.0,
       clearcoatRoughness: 0.07,
     });
@@ -88,20 +83,20 @@ function AIGuardianAssembly({ pointerRef, paused }) {
       roughness: 0.26,
     });
     const silverMat = new THREE.MeshPhysicalMaterial({
-      color: '#CBD5E1',
+      color: '#55687e',
       metalness: 0.88,
       roughness: 0.18,
       clearcoat: 0.55,
     });
     const platformInnerMat = new THREE.MeshPhysicalMaterial({
-      color: '#EEF2FF',
+      color: '#22334c',
       emissive: '#818CF8',
       emissiveIntensity: 0.22,
       roughness: 0.18,
       clearcoat: 0.9,
     });
     const visorMat = new THREE.MeshPhysicalMaterial({
-      color: '#0F172A',
+      color: '#061021',
       roughness: 0.04,
       metalness: 0.22,
       clearcoat: 1.0,
@@ -122,7 +117,7 @@ function AIGuardianAssembly({ pointerRef, paused }) {
     const enclosureMat = new THREE.MeshPhysicalMaterial({
       color: '#DBEAFE',
       transparent: true,
-      opacity: 0.22,
+      opacity: 0.024,
       roughness: 0.05,
       metalness: 0.04,
       clearcoat: 1.0,
@@ -145,13 +140,13 @@ function AIGuardianAssembly({ pointerRef, paused }) {
         pedestalRimGeo, glassArcGeo, glassTopRimGeo, floorGridGeo, shadowGeo,
       ],
       mats: [
-        ceramicMat, collarTrimMat, subtleSeamMat, silverMat, platformInnerMat,
+        shellMat, collarTrimMat, subtleSeamMat, silverMat, platformInnerMat,
         visorMat, eyeMat, emblemMat, enclosureMat, shadowMat, floorShader,
       ],
       torsoGeo, collarGeo, headGeo, visorGeo, seamBandGeo,
       earPodGeo, earAccentGeo, eyeGeo, emblemGeo, pedestalBaseGeo, pedestalInnerGeo,
       pedestalRimGeo, glassArcGeo, glassTopRimGeo, floorGridGeo, shadowGeo,
-      ceramicMat, collarTrimMat, subtleSeamMat, silverMat, platformInnerMat,
+      shellMat, collarTrimMat, subtleSeamMat, silverMat, platformInnerMat,
       visorMat, eyeMat, emblemMat, enclosureMat, shadowMat,
     };
   }, []);
@@ -193,16 +188,16 @@ function AIGuardianAssembly({ pointerRef, paused }) {
     }
 
     if (pulseRingMatRef.current) {
-      pulseRingMatRef.current.emissiveIntensity = 0.65 + 0.45 * Math.max(0, Math.sin(t * 1.5));
+      pulseRingMatRef.current.emissiveIntensity = 0.30 + 0.16 * Math.max(0, Math.sin(t * 1.5));
     }
   });
 
   return (
-    <group position={[0, -0.24, 0]}>
+    <group position={[0, -0.02, 0]}>
       <mesh ref={floorMeshRef} geometry={resources.floorGridGeo} material={resources.floorShader} position={[0, -0.94, 0]} />
       <mesh geometry={resources.shadowGeo} material={resources.shadowMat} position={[0, -0.93, 0]} />
 
-      {/* Illuminated brushed-silver & lavender-blue verification pedestal + enclosure */}
+      {/* Inspection platform */}
       <mesh geometry={resources.pedestalBaseGeo} material={resources.silverMat} position={[0, -0.86, 0]} />
       <mesh geometry={resources.pedestalInnerGeo} material={resources.platformInnerMat} position={[0, -0.78, 0]} />
       <mesh geometry={resources.pedestalRimGeo} position={[0, -0.74, 0]}>
@@ -219,20 +214,20 @@ function AIGuardianAssembly({ pointerRef, paused }) {
 
       {/* AI Guardian Character */}
       <group ref={bodyGroupRef}>
-        <mesh geometry={resources.torsoGeo} material={resources.ceramicMat} position={[0, -0.04, 0]} />
+        <mesh geometry={resources.torsoGeo} material={resources.shellMat} position={[0, -0.04, 0]} />
         <mesh geometry={resources.collarGeo} material={resources.collarTrimMat} position={[0, 0.28, 0]} />
-        <mesh geometry={resources.emblemGeo} material={resources.emblemMat} position={[0, -0.02, 0.56]} />
+        <mesh geometry={resources.emblemGeo} material={resources.emblemMat} position={[0, -0.02, 0.62]} />
 
         <group ref={headGroupRef} position={[0, 0.8, 0]}>
-          <mesh geometry={resources.headGeo} material={resources.ceramicMat} scale={[1.12, 0.88, 0.94]} />
+          <mesh geometry={resources.headGeo} material={resources.shellMat} scale={[1.12, 0.88, 0.94]} />
           <mesh geometry={resources.seamBandGeo} material={resources.subtleSeamMat} scale={[1.0, 0.89, 0.95]} />
-          <mesh geometry={resources.visorGeo} material={resources.visorMat} position={[0, -0.01, 0.13]} scale={[1.05, 0.56, 0.86]} />
+          <mesh geometry={resources.visorGeo} material={resources.visorMat} position={[0, -0.01, 0.26]} scale={[1.09, 0.56, 0.86]} />
           <mesh geometry={resources.earPodGeo} material={resources.silverMat} position={[-0.59, 0, 0]} />
           <mesh geometry={resources.earPodGeo} material={resources.silverMat} position={[0.59, 0, 0]} />
           <mesh geometry={resources.earAccentGeo} material={resources.eyeMat} position={[-0.66, 0, 0]} />
           <mesh geometry={resources.earAccentGeo} material={resources.eyeMat} position={[0.66, 0, 0]} />
-          <mesh ref={leftEyeRef} geometry={resources.eyeGeo} material={resources.eyeMat} position={[-0.17, 0.01, 0.52]} />
-          <mesh ref={rightEyeRef} geometry={resources.eyeGeo} material={resources.eyeMat} position={[0.17, 0.01, 0.52]} />
+          <mesh ref={leftEyeRef} geometry={resources.eyeGeo} material={resources.eyeMat} position={[-0.17, 0.01, 0.65]} />
+          <mesh ref={rightEyeRef} geometry={resources.eyeGeo} material={resources.eyeMat} position={[0.17, 0.01, 0.65]} />
         </group>
       </group>
     </group>
@@ -241,7 +236,7 @@ function AIGuardianAssembly({ pointerRef, paused }) {
 
 export default function AuthSecurityScene({ pointerRef, paused, onReady }) {
   return (
-    <SceneCanvas camera={{ position: [0, 0.32, 4.65], fov: 34 }} lighting="light-studio" paused={paused} onReady={onReady}>
+    <SceneCanvas camera={{ position: [1.02, 0.62, 4.65], fov: 33 }} lighting="cinematic" paused={paused} onReady={onReady}>
       <AIGuardianAssembly pointerRef={pointerRef} paused={paused} />
     </SceneCanvas>
   );

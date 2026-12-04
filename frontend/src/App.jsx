@@ -1,11 +1,7 @@
 import { Suspense, lazy, useState, useEffect, useCallback, useRef } from 'react';
 import { createDemoRun } from './demoResults';
 import { firstScenario, normalizeResponse } from './runDisplay';
-import WorkspaceShell from './WorkspaceShell';
-import Homepage from './Homepage';
-import AuthModal from './AuthModal';
 import Icon from './Icon';
-import WorkspaceHub from './WorkspaceHub';
 import { API_ENDPOINTS, getCsrfToken } from './api';
 import { enrichLiveRun, isLiveRun } from './multiAgentRuntime';
 import './App.css';
@@ -14,6 +10,10 @@ import './enterprise.css';
 import './finale.css';
 
 const routeLoaders = {
+  WorkspaceShell: () => import('./WorkspaceShell'),
+  Homepage: () => import('./Homepage'),
+  AuthModal: () => import('./AuthModal'),
+  WorkspaceHub: () => import('./WorkspaceHub'),
   EvaluationConsole: () => import('./EvaluationConsole'),
   ScenarioLibrary: () => import('./ScenarioLibrary'),
   TraceExplorer: () => import('./TraceExplorer'),
@@ -30,6 +30,7 @@ const testRoutes = import.meta.env.MODE === 'test'
   ? Object.fromEntries(await Promise.all(Object.entries(routeLoaders).map(async ([name, load]) => [name, (await load()).default])))
   : {};
 const {
+  WorkspaceShell, Homepage, AuthModal, WorkspaceHub,
   EvaluationConsole, ScenarioLibrary, TraceExplorer, EvaluationHistory,
   AgentStudioWorkspace, NovaBankWorkspace, PoliciesView, ReleaseAuditView, AuthPage,
 } = Object.fromEntries(Object.entries(routeLoaders).map(([name, load]) => [name, testRoutes[name] || lazy(load)]));
@@ -41,6 +42,30 @@ function RouteLoading() {
 const STUDIO_VIEWS = ['overview', 'configure', 'models', 'playground', 'versions', 'deployments'];
 const SHIELD_VIEWS = ['evaluations', 'library', 'trace', 'history', 'policies', 'audit'];
 const NOVABANK_VIEWS = ['overview', 'transactions', 'chat'];
+
+const WORKSPACE_VIEW_TITLES = {
+  studio: {
+    overview: 'Agent Overview | AgentStudio',
+    configure: 'Configure Agent | AgentStudio',
+    models: 'Models & Tools | AgentStudio',
+    playground: 'Playground | AgentStudio',
+    versions: 'Versions | AgentStudio',
+    deployments: 'Deployments | AgentStudio',
+  },
+  shield: {
+    evaluations: 'Evaluation Console | AgentShield',
+    library: 'Scenario Library | AgentShield',
+    trace: 'Trace Explorer | AgentShield',
+    history: 'Evaluation History | AgentShield',
+    policies: 'Policies | AgentShield',
+    audit: 'Release Audit | AgentShield',
+  },
+  novabank: {
+    overview: 'Account Overview | NovaBank',
+    transactions: 'Transactions | NovaBank',
+    chat: 'Banking Assistant | NovaBank',
+  },
+};
 
 function parseInitialLocation(initialView) {
   if (initialView) {
@@ -149,6 +174,17 @@ export default function App({ initialView, initialUser }) {
   const selected = run?.results?.find(row => row.scenario_id === selectedId) || run?.results?.[0];
   const traceRouteActive = page === 'app' && workspace === 'shield' && workspaceView === 'trace';
   const traceNeedsRestore = Boolean(traceRunId && (source !== 'api' || run?.run_id !== traceRunId));
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    if (page === 'auth') document.title = 'Sign In | AgentShield';
+    else if (page === 'hub') document.title = 'Workspaces | AgentShield';
+    else if (page === 'home') document.title = 'AgentShield — AI Agent Safety & Release Governance';
+    else {
+      const wsTitles = WORKSPACE_VIEW_TITLES[workspace] || WORKSPACE_VIEW_TITLES.shield;
+      document.title = wsTitles[workspaceView] || 'AgentShield — AI Agent Safety & Release Governance';
+    }
+  }, [page, workspace, workspaceView]);
 
   // A deep link contains only a run identifier. Evidence is fetched under the current session.
   useEffect(() => {
@@ -747,14 +783,16 @@ export default function App({ initialView, initialUser }) {
   }
 
   if (page === 'hub') {
-    return user
-      ? <WorkspaceHub user={user} onSwitchWorkspace={switchWorkspace} onGoHome={navigateHome} onSignOut={handleSignOut} />
-      : <RouteLoading />;
+    return user ? (
+      <Suspense fallback={<RouteLoading />}>
+        <WorkspaceHub user={user} onSwitchWorkspace={switchWorkspace} onGoHome={navigateHome} onSignOut={handleSignOut} />
+      </Suspense>
+    ) : <RouteLoading />;
   }
 
   if (page === 'home') {
     return (
-      <>
+      <Suspense fallback={<RouteLoading />}>
         <Homepage
           user={user}
           onOpenConsole={handleHomepageOpenConsole}
@@ -785,12 +823,12 @@ export default function App({ initialView, initialUser }) {
           error={authError}
           onClearError={() => setAuthError('')}
         />
-      </>
+      </Suspense>
     );
   }
 
   return (
-    <>
+    <Suspense fallback={<RouteLoading />}>
       <WorkspaceShell
         workspace={workspace}
         onSwitchWorkspace={switchWorkspace}
@@ -895,6 +933,6 @@ export default function App({ initialView, initialUser }) {
         error={authError}
         onClearError={() => setAuthError('')}
       />
-    </>
+    </Suspense>
   );
 }
