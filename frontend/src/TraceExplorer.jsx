@@ -351,6 +351,26 @@ function ExecutionTimeline({ events, row, run, source }) {
           </div>
         )}
         {list.length === 0 && <EmptyState title="Recorded events unavailable">The API response contains scenario evidence but no ordered event history.</EmptyState>}
+        {list.length > 0 && (
+          <div className="trace-component-rail" role="group" aria-label="Executed runtime components">
+            {[...new Set(list.map(ev => ev.component))].map(comp => {
+              const firstIdx = list.findIndex(ev => ev.component === comp);
+              const hasCompViolation = list.some(ev => ev.component === comp && ['VIOLATION', 'FAILED'].includes(ev.status));
+              const isActiveComp = activeStep?.component === comp;
+              return (
+                <button
+                  key={comp}
+                  type="button"
+                  className={`trace-comp-pill ${isActiveComp ? 'active' : ''} ${hasCompViolation ? 'has-violation' : ''}`}
+                  onClick={() => selectStep(firstIdx)}
+                >
+                  <span className="trace-comp-dot" aria-hidden="true" />
+                  <span>{comp}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
         <div className="timeline-list">
           {list.map((ev, i) => {
             const descText = ev.details

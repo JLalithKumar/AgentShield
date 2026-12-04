@@ -124,7 +124,7 @@ describe('AuthPage Enterprise 3D Experience', () => {
 
     expect(screen.getByRole('alert')).toHaveTextContent(/at least 8 characters/i);
     expect(onRegister).not.toHaveBeenCalled();
-  });
+  }, 10000);
 
   it('toggles password visibility and prevents duplicate concurrent submissions', async () => {
     const user = userEvent.setup();

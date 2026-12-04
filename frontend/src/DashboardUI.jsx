@@ -2,8 +2,12 @@ import Icon from './Icon';
 import { severityLabel, statusClass, verdict } from './runDisplay';
 
 export function Badge({ children, tone = statusClass(children) }) {
+  const iconName = tone === 'success'
+    ? 'check'
+    : (tone === 'danger' ? 'alert' : (tone === 'warning' ? 'clock' : null));
   return (
     <span className={`badge tone-${tone}`} role="status">
+      {iconName && <Icon name={iconName} size={12} strokeWidth={2.2} aria-hidden="true" />}
       {children}
     </span>
   );
@@ -30,7 +34,7 @@ export function Metric({ label, value, icon, tone = 'neutral', hint = null }) {
         <Icon name={icon} size={18} aria-hidden="true" />
         {label}
       </span>
-      <strong>{value ?? 'Unknown'}</strong>
+      <strong className="tabular-nums">{value ?? 'Unknown'}</strong>
       {hint && <span className="metric-hint">{hint}</span>}
     </div>
   );

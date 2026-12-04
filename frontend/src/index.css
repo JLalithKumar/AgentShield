@@ -45,6 +45,32 @@
   --warning-border: #FDE68A;
   --info: #0369A1;
 
+  /* Workspace Accent Identities */
+  --ws-studio-ink: #4338CA;
+  --ws-studio-soft: #EEF2FF;
+  --ws-studio-border: #C7D2FE;
+
+  --ws-shield-ink: #0369A1;
+  --ws-shield-soft: #E0F2FE;
+  --ws-shield-border: #BAE6FD;
+
+  --ws-novabank-ink: #0F766E;
+  --ws-novabank-soft: #E6F4F1;
+  --ws-novabank-border: #B7DCD2;
+
+  /* Precision Graphite & Porcelain Surface Tokens */
+  --graphite-900: #111827;
+  --graphite-800: #1E293B;
+  --graphite-700: #334155;
+  --titanium-400: #94A3B8;
+  --titanium-300: #CBD5E1;
+  --porcelain-50: #FAF9FF;
+
+  /* Motion Timing */
+  --motion-fast: 150ms;
+  --motion-medium: 240ms;
+  --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
+
   /* 4px / 8px Spacing Rhythm */
   --space-1: 4px;
   --space-2: 8px;
@@ -186,6 +212,10 @@ small {
 ::selection {
   color: var(--primary-hover);
   background: #dce7fb;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
 }
 
 /* Reduced Motion preference support */

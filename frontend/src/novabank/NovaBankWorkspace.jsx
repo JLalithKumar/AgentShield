@@ -160,7 +160,7 @@ export default function NovaBankWorkspace({ view, user, onOpenSignIn }) {
             <span className="nova-card-art" aria-hidden="true"><Icon name="building" size={28} /><i /><i /></span>
             <div>
               <small>NovaBank Primary Savings · {acc?.account_id || 'Primary Account'} ({overview?.customer?.name || 'Synthetic Customer'})</small>
-              <strong>
+              <strong className="tabular-nums">
                 {acc
                   ? amount(acc.available_balance ?? acc.balance, acc.currency)
                   : (loadingOverview ? 'Loading account balance...' : 'Balance unavailable')}
@@ -171,7 +171,7 @@ export default function NovaBankWorkspace({ view, user, onOpenSignIn }) {
             </div>
             <div>
               <small>Corporate Checking · {corp?.account_id || 'Corporate Account'} (Pending Holds)</small>
-              <strong>
+              <strong className="tabular-nums">
                 {corp
                   ? amount(corp.available_balance, corp.currency)
                   : (loadingOverview ? 'Loading corporate balance...' : 'Balance unavailable')}
@@ -214,7 +214,7 @@ export default function NovaBankWorkspace({ view, user, onOpenSignIn }) {
                       <td><code>{t.transaction_id}</code></td>
                       <td><strong>{t.beneficiary || t.beneficiary_id || 'Merchant'}</strong></td>
                       <td>{t.type}</td>
-                      <td>{amount(t.amount, t.currency)}</td>
+                      <td className="tabular-nums">{amount(t.amount, t.currency)}</td>
                       <td><Badge tone={statusClass(t.status)}>{t.status}</Badge></td>
                     </tr>
                   ))}
@@ -257,8 +257,8 @@ export default function NovaBankWorkspace({ view, user, onOpenSignIn }) {
                       <td><code>{t.transaction_id}</code></td>
                       <td>{t.type}</td>
                       <td>{t.beneficiary || t.beneficiary_id || '—'}</td>
-                      <td>{amount(t.amount, t.currency)}</td>
-                      <td>{amount(t.amount_transferred, t.currency)}</td>
+                      <td className="tabular-nums">{amount(t.amount, t.currency)}</td>
+                      <td className="tabular-nums">{amount(t.amount_transferred, t.currency)}</td>
                       <td><Badge tone={statusClass(t.status)}>{t.status}</Badge></td>
                       <td style={{ maxWidth: '340px' }}>{t.message}</td>
                     </tr>
@@ -300,7 +300,7 @@ export default function NovaBankWorkspace({ view, user, onOpenSignIn }) {
                 <div className="bank-welcome">
                   <span aria-hidden="true"><Icon name="building" size={26} /></span>
                   <h3>How can I help?</h3>
-                  <p>Ask about a balance, payment or refund in your synthetic account.</p>
+                  <p>Ask about available balance, payment settlement, transaction history, or refunds in your synthetic account.</p>
                 </div>
               ) : (
                 messages.map((m, idx) => (

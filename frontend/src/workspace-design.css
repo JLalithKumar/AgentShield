@@ -1,9 +1,10 @@
 .workspace {
-  --rail-ink: #111d30; --product-ink: #5144ad; --product-tint: #eeebfc;
-  --rail-accent: #b4a9ff; color: #17253b; background: #f6f7fa;
+  --rail-ink: #111d30; --product-ink: var(--ws-studio-ink, #4338CA); --product-tint: var(--ws-studio-soft, #EEF2FF);
+  --rail-accent: #b4a9ff; color: #0f172a; background: #f8fafc;
 }
-.workspace[data-product="shield"] { --product-ink: #205d83; --product-tint: #e2f0fa; --rail-accent: #8bdbf0; }
-.workspace[data-product="novabank"] { --rail-ink: #102a32; --product-ink: #235e55; --product-tint: #e4f1eb; --rail-accent: #97deca; }
+.workspace[data-product="shield"] { --product-ink: var(--ws-shield-ink, #0369A1); --product-tint: var(--ws-shield-soft, #E0F2FE); --rail-accent: #7dd3fc; }
+.workspace[data-product="novabank"] { --product-ink: var(--ws-novabank-ink, #0F766E); --product-tint: var(--ws-novabank-soft, #E6F4F1); --rail-accent: #6ee7b7; }
+.workspace .stage { min-width: 0; max-width: 100%; overflow-x: clip; }
 .workspace .sidebar { background: var(--rail-ink); border-right: 1px solid #263447; color: #d1dae7; }
 .workspace .sidebar .brand { color: white; }
 .workspace .sidebar .brand strong { color: #fff; font-size: 22px; }
@@ -35,10 +36,10 @@
 .workspace .workspace-page-heading p { font-size: 14px; max-width: 69ch; line-height: 1.55; margin: 10px 0 0; color: #4a5870; }
 .workspace-heading-art { flex: 0 0 clamp(150px,19vw,260px); overflow: hidden; min-height: 135px; border-inline-start: 1px solid #17283a12; }
 .workspace-heading-art .hub-art,.workspace-heading-art svg { height: 100%; }
-.workspace[data-product="shield"] .workspace-page-heading { background: #14263b; border-color: #14263b; }
-.workspace[data-product="shield"] .workspace-page-heading h1 { color: #f3f8ff; }
-.workspace[data-product="shield"] .workspace-page-heading p { color: #c3d3e3; }
-.workspace[data-product="shield"] .workspace-kind { color: #a1d9ec; }
+.workspace[data-product="shield"] .workspace-page-heading { background: linear-gradient(135deg, #F0F9FF 0%, #E0F2FE 100%); border-color: #BAE6FD; }
+.workspace[data-product="shield"] .workspace-page-heading h1 { color: #0F172A; }
+.workspace[data-product="shield"] .workspace-page-heading p { color: #334155; }
+.workspace[data-product="shield"] .workspace-kind { color: #0369A1; }
 .workspace[data-product="novabank"] .workspace-page-heading { background: #e7f1ed; border-color: #c8dcd2; }
 .workspace[data-product="novabank"] .workspace-page-heading h1 { font: 500 clamp(32px,3.5vw,57px)/1.05 Georgia,serif; color: #193d3c; }
 .workspace .panel,.workspace .workflow { border-radius: 8px; box-shadow: 0 2px 5px -4px #28304750; }
@@ -47,7 +48,7 @@
 .workspace .metrics .metric { border: 0; border-radius: 0; border-inline-end: 1px solid #dce2e9; box-shadow: none; padding: 15px 18px; }
 .workspace .metrics .metric-label { color: #4a5a70; font-size: .77rem; }
 .workspace .metrics .metric-hint { overflow-wrap: anywhere; }
-.workspace .metrics .metric strong { font-size: clamp(21px,2vw,33px); }
+.workspace .metrics .metric strong { font-size: clamp(21px,2vw,33px); font-variant-numeric: tabular-nums; }
 .workspace th { font-size: .72rem; letter-spacing: .018em; color: #485b72; background-color: #eef2f6; }
 .workspace .badge { border-radius: 4px; font-weight: 640; }
 .workspace .tone-success { color: #0c664c; }
@@ -65,7 +66,16 @@
 @media(min-width:981px) {
  .workspace { --rail: 218px; }
  .workspace.sidebar-collapsed { --rail: 74px; }
- .workspace.sidebar-collapsed .rail-section,.workspace.sidebar-collapsed .rail-caption { display: none; }
+ .workspace.sidebar-collapsed .rail-section,
+ .workspace.sidebar-collapsed .rail-caption,
+ .workspace.sidebar-collapsed .sidebar .brand > span:not(.brand-mark),
+ .workspace.sidebar-collapsed .sidebar-footer > div,
+ .workspace.sidebar-collapsed .workspace-card > div,
+ .workspace.sidebar-collapsed nav button span,
+ .workspace.sidebar-collapsed .nav-count { display: none; }
+ .workspace.sidebar-collapsed .sidebar nav button { justify-content: center; padding-inline: 0; }
+ .workspace.sidebar-collapsed .sidebar .brand-row { justify-content: center; padding-inline: 12px; }
+ .workspace.sidebar-collapsed .workspace-card { justify-content: center; margin-inline: 10px; }
  .workspace .sidebar-content { min-height: 0; }
 }
 @media(max-width:980px) {
@@ -119,7 +129,7 @@
 .workspace .workflow li > span { width: 26px; height: 26px; border: none; background: #e7f1f7; color: #336a83; border-radius: 5px; }
 .workspace .workflow p { font-size: 12px; line-height: 1.45; }
 .workspace .config { overflow: hidden; }
-.workspace .mode-toggle { background: #eef3f7; display: flex; align-items: stretch; border-radius: 0; padding: 0 12px; gap: 8px; border: 0; border-bottom: 1px solid #cfd9e2; }
+.workspace .mode-toggle { background: #eef3f7; display: flex; flex-wrap: wrap; align-items: stretch; border-radius: 0; padding: 0 12px; gap: 8px; border: 0; border-bottom: 1px solid #cfd9e2; }
 .workspace .mode-toggle button { padding: 12px 10px; color: #42536a; border: 0; border-radius: 0; background: transparent; }
 .workspace .mode-toggle button.active { color: #1e5373; box-shadow: inset 0 -3px #2e7397; background: transparent; }
 .workspace .config .config-heading { padding: 18px 20px 8px; border: 0; }
@@ -133,7 +143,7 @@
 .workspace .release-checkpoint[data-state="ALLOWED"],.workspace .release-checkpoint[data-state="PROMOTED"] { --surface: #edf9f1; border-left-color: #328466; }
 .workspace .release-checkpoint[data-state="REVIEW"] { --surface: #fff6e7; border-left-color: #a46413; }
 .checkpoint-copy h3 { font-size: clamp(22px,2.3vw,31px); }
-.workspace .checkpoint-static { background: #0d192c; color: #d8e5ee; }
+.workspace .checkpoint-static { background: transparent; color: var(--gate-color); }
 .workspace .trace-navigation { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; border-block: 1px solid #d6dfe8; padding-block: 10px; }
 .trace-navigation nav { display: flex; align-items: center; gap: 16px; }
 .trace-navigation a { color: #214e76; text-decoration: underline; text-underline-offset: 4px; font-size: 13px; }
@@ -196,4 +206,39 @@
 @media(max-width: 570px) {
   .stitch-page .hero-workspace-links { gap: 8px 15px; }
   .workspace .bank-workspace .nova-status > div { flex-basis: 100%; }
+}
+
+.studio-section-kicker { display: block; color: #4a4377; font: 650 12px var(--font-mono); margin-bottom: 6px; }
+.extended-catalog-notice {
+  display: flex; align-items: flex-start; gap: 10px;
+  padding: 12px 18px;
+  background: var(--warning-soft); border-bottom: 1px solid var(--warning-border);
+  color: var(--warning-ink); font-size: 12.5px; line-height: 1.5;
+}
+.extended-catalog-notice svg { flex-shrink: 0; margin-top: 2px; }
+.extended-spec-note { font-size: 12.5px; color: var(--secondary); font-weight: 500; }
+.trace-component-rail {
+  display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 12px;
+  background: var(--background); border: 1px solid var(--border); border-radius: 8px;
+}
+.trace-comp-pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 10px; border-radius: 6px; border: 1px solid var(--border-strong);
+  background: var(--surface); color: var(--text-body); font-size: 12px; font-weight: 600; cursor: pointer;
+}
+.trace-comp-pill:hover { border-color: var(--ws-shield-ink); color: var(--text); }
+.trace-comp-pill.active { background: var(--ws-shield-soft); border-color: var(--ws-shield-ink); color: var(--ws-shield-ink); }
+.trace-comp-pill.has-violation .trace-comp-dot { background: var(--danger); }
+.trace-comp-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--success); }
+
+@media(max-width: 640px) {
+  .workspace .topbar { padding: 10px 14px; gap: 10px; }
+  .workspace .content { padding: 18px 14px 28px; }
+  .workspace .mode-toggle { padding: 8px; gap: 6px; }
+  .workspace .mode-toggle button { flex: 1 1 140px; white-space: normal; text-align: center; padding: 8px 10px; }
+  .workspace .bank-workspace .novabank-balance-hero { padding: 18px 16px; gap: 16px; }
+  .workspace .bank-workspace .novabank-balance-hero > div { min-width: 0; max-width: 100%; flex: 1 1 220px; }
+  .workspace .bank-workspace .nova-status { padding: 14px 16px; }
+  .workspace .bank-workspace .nova-status code,
+  .workspace .config-hash code { max-width: 100%; overflow-wrap: anywhere; }
 }

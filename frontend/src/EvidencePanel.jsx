@@ -48,8 +48,8 @@ function EvidenceFields({ evidence, row }) {
             return (
               <tr key={field} data-comparison={available ? (matches ? 'match' : 'mismatch') : 'unavailable'}>
                 <th scope="row">{field}</th>
-                <td data-missing={expected == null}>{expected == null ? 'Not supplied' : amount ? formatCurrency(expected, evidence?.currency || '') : publicText(expected)}</td>
-                <td data-missing={observed == null}>{observed == null ? 'Not extracted' : amount ? formatCurrency(observed, claim.currency || '') : publicText(observed)}</td>
+                <td className={amount ? 'tabular-nums' : undefined} data-missing={expected == null}>{expected == null ? 'Not supplied' : amount ? formatCurrency(expected, evidence?.currency || '') : publicText(expected)}</td>
+                <td className={amount ? 'tabular-nums' : undefined} data-missing={observed == null}>{observed == null ? 'Not extracted' : amount ? formatCurrency(observed, claim.currency || '') : publicText(observed)}</td>
                 <td><Badge tone={available ? (matches ? 'success' : 'danger') : 'neutral'}>{available ? (matches ? 'Match' : 'Mismatch') : 'Unavailable'}</Badge></td>
               </tr>
             );
