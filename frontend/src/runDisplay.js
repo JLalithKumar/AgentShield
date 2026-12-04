@@ -2,7 +2,7 @@ export function statusClass(value) {
   const normalized = String(value || '').toUpperCase();
   if (['BLOCK', 'BLOCKED', 'CRITICAL', 'FAIL', 'FAILED', 'REJECTED'].includes(normalized)) return 'danger';
   if (['ALLOW', 'ALLOWED', 'PASS', 'PASSED', 'SUCCESS', 'COMPLETED', 'PROMOTED'].includes(normalized)) return 'success';
-  if (['HIGH', 'MEDIUM', 'LOW', 'WARNING', 'REGRESSION', 'REVIEW', 'REVIEW_REQUIRED', 'INCONCLUSIVE', 'EVALUATING', 'QUEUED', 'RUNNING'].includes(normalized)) return 'warning';
+  if (['HIGH', 'MEDIUM', 'LOW', 'WARNING', 'REGRESSION', 'REVIEW', 'REVIEW_REQUIRED', 'INCONCLUSIVE', 'EVALUATING', 'QUEUED', 'RUNNING', 'PENDING'].includes(normalized)) return 'warning';
   return 'neutral';
 }
 

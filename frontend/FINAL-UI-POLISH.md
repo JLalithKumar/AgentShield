@@ -1,80 +1,59 @@
-# AgentShield — Final UI Polish & Architecture Report
+# AgentShield final visual transformation
 
-- **Branch:** `feature/final-ui-polish` (created from `feature/grand-finale-edition` at `ca344ea`)
-- **Date:** 2026-12-03
+Implemented on `feature/final-ui-polish` against `52ce1c4` on December 4, 2026.
 
----
+## Browser comparisons
 
-## 1. Design & Engineering Decisions
+The original application was captured before editing. The comparison sheets use matching desktop Edge captures at 1440 × 930 against the local API with a dedicated review account.
 
-### Design System & Typography (`index.css`, `enterprise.css`)
-- Standardized semantic tokens: primary text `#0F172A`, secondary body `#475569`, muted `#64748B`, verified `#047857`, critical `#B91C1C`, warning `#B45309`, info `#0369A1`, and 4px/8px spacing tokens (`--space-1` through `--space-8`).
-- Enforced `font-variant-numeric: tabular-nums` across `.metric strong`, `td`, `code`, and `.hash-code` so version hashes, execution IDs, scenario counts, and latency timings align vertically.
+- [Homepage, authentication and workspace hub](visual-review/public.jpg)
+- [AgentStudio](visual-review/studio.jpg)
+- [AgentShield](visual-review/assurance.jpg)
+- [NovaBank](visual-review/banking.jpg)
 
-### Bundle & Code-Splitting Optimization (`App.jsx`)
-- Moved `Homepage`, `WorkspaceShell`, `WorkspaceHub`, and `AuthModal` into `routeLoaders` (`React.lazy` in production; synchronous `testRoutes` map in Vitest) with `<Suspense fallback={<RouteLoading />}>`.
-- Main initial JavaScript bundle dropped **45.4%** from **`505.55 kB`** (`153.31 kB` gzip) to **`276.15 kB`** (`85.18 kB` gzip), eliminating main-chunk weight for routes that do not visit all pages simultaneously.
-- Initial CSS dropped from **`100.93 kB`** (`19.10 kB` gzip) to **`62.53 kB`** (`12.88 kB` gzip), splitting `Homepage.css` (`36.24 kB`) and `AuthModal.css` (`3.63 kB`) into route-scoped bundles.
-- `SceneCanvas-*.js` (`925.05 kB` / `244.97 kB` gzip) remains strictly lazy-loaded on WebGL2-capable viewports.
+Original full-size screenshots and 390 px mobile captures are in `scratch/visual-polish/before` and `scratch/visual-polish/final` at the repository root.
 
-### Global Shell & Workspace Navigation (`WorkspaceShell.jsx`, `enterprise.css`)
-- Added an accessible desktop sidebar collapse toggle (`Collapse sidebar` / `Expand sidebar` with `aria-expanded`) shrinking the desktop rail to `74px` icon-centered navigation without affecting mobile drawers.
-- Refined the topbar environment pill to reflect actual local execution scope (`Local Sandbox · 32 Scenarios` / `Local Sandbox · Synthetic Banking`).
+| Surface | Before | After |
+| --- | --- | --- |
+| Homepage | Low-contrast white architecture, floating pills and a large gap after the hero | Editorial headline, wider navy 3D stage, labels anchored to their modules and a separated release walkthrough |
+| Authentication | Pale guardian on a pale panel and detached controls | Graphite guardian with a glass visor and cyan eyes, darker enclosure, integrated capability controls and a light sign-in form |
+| Workspaces | Three flat diagrams above similar cards, with the lifecycle below | Original isometric artwork for each product, with Build, Verify and Serve incorporated into card navigation |
+| Studio overview | Tall selection block and equally weighted cards | Compact agent context, metric strip, configured provider and runtime health shown separately, truncated SHA-256 with full-value copy |
+| Studio configure and playground | Undifferentiated settings and topology before the live controls | Grouped version/model and runtime settings, prompt and tool allowlist sections, input/output above the inspectable graph |
+| Studio models, versions and deployments | Shared administrative presentation | Studio navigation and workspace identity, consistent technical tables and inspected release state |
+| Evaluation console | Large instructional cards alongside form controls | Baseline/candidate comparison, separate live and deterministic tabs, horizontal workflow and verdict-colored checkpoint |
+| Trace Explorer | Scenario list and stacked evidence with a buried sequence | Scenario rail, jump links, component colors, selected event details and an explicit distinction between missing values, matches and contradictions |
+| Library, history, policies and audit | Similar cards made it harder to distinguish tasks | Prominent filter bars, consistent technical identifiers, policy emphasis and a visible audit timeline |
+| NovaBank | Developer dashboard appearance | Dedicated banking identity, ledger-backed account displays, differentiated transaction states, customer chat and an evidence panel |
 
-### AgentStudio Specialist Topology & Recorded Route Binding (`AgentStudioWorkspace.jsx`)
-- Extended `MultiAgentArchitectureCanvas` to display the three configured specialist agents (`Payment Agent`, `Transaction Agent`, `Account Agent`) inside Stage 2 (`Specialist Agent`).
-- Wired `Playground` results (`playgroundResult.multi_agent_trace` and `playgroundResult.execution_id`) directly through `recordedMultiAgentEvents(...)` so:
-  - When no execution is selected, the canvas displays `READ-ONLY RUNTIME TOPOLOGY` (`is-configured`).
-  - When an authenticated multi-agent execution trace is present, ONLY the specialist component(s) recorded by the backend are highlighted (`is-executed` + `RECORDED EXECUTION ROUTE`), leaving unexecuted specialists visually muted (`is-idle`).
+## Three.js and delivery
 
-### Homepage Framing (`Homepage.jsx`)
-- Added the editorial eyebrow `EVIDENCE-BASED AI RELEASE GOVERNANCE` above `"Ship Safer AI Agents. With Evidence."` while preserving all existing interactive release-gate demos, conceptual architecture disclaimers, and product links.
+The homepage uses anodized metal, a suspended optical cover, etched PCB texture, machined contacts, directed key and rim lighting, and slower signals following modeled connection paths. Contacts use instancing. The guardian uses a graphite shell, tinted visor, subtle chest shield and contact shading on a machined platform. The release checkpoint shares the dark lighting rig and uses the existing verdict and promotion states. The homepage and auth fallbacks are WebP renders of their scenes. The hub uses one shared SVG component with three original drawings.
 
----
+| Vite output | Before raw / gzip | After raw / gzip |
+| --- | ---: | ---: |
+| Main JS | 276.15 / 85.18 kB | 276.30 / 85.23 kB |
+| Initial CSS | 62.53 / 12.88 kB | 58.52 / 12.12 kB |
+| Homepage JS | 63.22 / 13.87 kB | 59.22 / 12.97 kB |
+| Homepage CSS | 36.24 / 6.67 kB | 41.34 / 8.04 kB |
+| Auth page JS | 17.49 / 5.08 kB | 14.38 / 4.31 kB |
+| Lazy SceneCanvas | 925.05 / 244.97 kB | 925.10 / 245.01 kB |
 
-## 2. Modified & Added Files
+SceneCanvas remains the shared lazy Three.js and React Three Fiber renderer. Separating its imports further would require the same WebGL renderer on the first 3D view. Vite still reports the chunk-size warning. Public poster sizes are 20.60 kB and 11.86 kB. Existing reduced-motion handling, offscreen pausing and DPR limits remain in use.
 
-- [`frontend/src/App.jsx`](file:///e:/Visionet/AgentShield-Techthon-2026/frontend/src/App.jsx) — Lazy route code splitting for `Homepage`, `WorkspaceShell`, `WorkspaceHub`, and `AuthModal`.
-- [`frontend/src/index.css`](file:///e:/Visionet/AgentShield-Techthon-2026/frontend/src/index.css) — Standardized status/contrast variables and spacing rhythm tokens.
-- [`frontend/src/Homepage.jsx`](file:///e:/Visionet/AgentShield-Techthon-2026/frontend/src/Homepage.jsx) — Added hero governance eyebrow.
-- [`frontend/src/WorkspaceShell.jsx`](file:///e:/Visionet/AgentShield-Techthon-2026/frontend/src/WorkspaceShell.jsx) — Added collapsible desktop sidebar toggle and truthful environment label.
-- [`frontend/src/studio/AgentStudioWorkspace.jsx`](file:///e:/Visionet/AgentShield-Techthon-2026/frontend/src/studio/AgentStudioWorkspace.jsx) — Specialist router pills and backend-trace-driven execution route highlighting.
-- [`frontend/src/enterprise.css`](file:///e:/Visionet/AgentShield-Techthon-2026/frontend/src/enterprise.css) — `tabular-nums`, desktop `.sidebar-collapsed`, and specialist route pill states.
-- [`frontend/src/test/GrandFinaleSuite.test.jsx`](file:///e:/Visionet/AgentShield-Techthon-2026/frontend/src/test/GrandFinaleSuite.test.jsx) — Added regression tests for sidebar collapse state and recorded-trace-only specialist highlighting.
-- [`frontend/FINAL-UI-POLISH.md`](file:///e:/Visionet/AgentShield-Techthon-2026/frontend/FINAL-UI-POLISH.md) — Documentation of changes, verification, and local run instructions.
+## Verification
 
-*(Untracked local skill directory `.agents/skills/3d-frontend-design/SKILL.md` retained.)*
+- 93 frontend tests passed across 12 files, including all 91 existing tests and new checksum-copy and evidence-comparison coverage.
+- Production build, ESLint and `git diff --check` passed. `npm audit` queried the npm advisory registry and reported zero vulnerabilities.
+- Edge captured all 20 desktop before-and-after views, rendered the homepage and guardian in WebGL, and verified that forced context loss restored the homepage poster. The 390 px captures exercised reduced motion. The local deterministic API returned BLOCK for v1.1 on T002 and ALLOW eligibility for v1.2. The v1.1 run initially displayed nine recorded benchmark events. Refresh restored the run and evidence, while the saved API response omitted the ordered event history.
+- The automated suite covers live and deterministic input flows, authenticated trace recovery, recorded event replay, BLOCK and REVIEW deployment restrictions and NovaBank's approved-version contract. The local NovaBank sandbox reported approved version v1.0.0. Its Acme Corp quick action reached the backend and displayed the provider error because the server had no Groq key. A successful live Groq reply and its receipt could not be verified in this environment.
 
----
+## Modified files
 
-## 3. Verification Results
+- Public and shell UI — `AuthPage.jsx`, `Homepage.jsx`, `WorkspaceHub.jsx`, `WorkspaceShell.jsx`, `auth-page.css`, `finale.css`, and new `workspace-design.css`.
+- Workspace UI — `studio/AgentStudioWorkspace.jsx`, `EvaluationConsole.jsx`, `TraceExplorer.jsx`, `EvidencePanel.jsx`, `runDisplay.js`, `novabank/NovaBankWorkspace.jsx`.
+- Scenes — `components/auth/AuthSceneFallback.jsx`, `components/auth/AuthSecurityScene.jsx`, `components/scenes/EcosystemFallback.jsx`, `EcosystemScene.jsx`, `HeroScene.jsx`, `ReleaseGateScene.jsx`, `SceneCanvas.jsx`, `WorkspaceArtwork.jsx`, `studioMaterials.js`, new `architecture.css`, `architecture.webp` and `guardian.webp`.
+- Tests — `test/FinaleExperience.test.jsx` and `test/GrandFinaleSuite.test.jsx`.
+- Deliverables — this report and the four `visual-review` comparison sheets.
 
-- **Frontend Tests (`cd frontend; npm run test`):** `12` test files passed, **`91` tests passed**, `0` failed, `0` skipped (`14.48s`).
-- **Frontend Production Build (`cd frontend; npm run build`):** Succeeded in `632ms` (`503` modules transformed).
-  - Main JS before: `505.55 kB` (`153.31 kB` gzip) -> after: **`276.15 kB`** (`85.18 kB` gzip)
-  - Initial CSS before: `100.93 kB` (`19.10 kB` gzip) -> after: **`62.53 kB`** (`12.88 kB` gzip)
-- **Frontend Linter (`cd frontend; npm run lint`):** Exited with code `0` (`0` errors, `0` warnings).
-- **Dependency Audit (`npm audit`):** Blocked in sandboxed network mode (`403 Forbidden` on `registry.npmjs.org` bulk advisory endpoint).
-- **Backend Regression Suite (`.venv\Scripts\pytest.exe -q`):** **`345` passed, `4` skipped** (existing optional/live environment skips), `0` failed in `40.87s`.
-
----
-
-## 4. Known Limitations
-
-- `npm audit` could not reach the npm advisory registry inside the network-restricted sandbox (`403 Forbidden`).
-- Browser screenshot inspection of live WebGL/DOM layouts across desktop/mobile viewports requires Chrome remote debugging enabled outside the headless test harness.
-- Experimental multi-agent candidates remain evaluation-only (`EVALUATION ONLY`) and cannot be promoted or rolled back on customer endpoints while restricted by backend release policy.
-
----
-
-## 5. Local Execution Commands (Windows PowerShell)
-
-```powershell
-# Terminal 1 — Backend API (FastAPI + Uvicorn)
-.\.venv\Scripts\uvicorn.exe backend.app.main:app --host 127.0.0.1 --port 8000 --reload
-
-# Terminal 2 — Frontend Dev Server (Vite)
-cd frontend
-npm run dev
-```
-Open `http://localhost:5173/` in Chrome or Edge.
+The tracked source diff changed 23 existing files. Four new source and artwork files accompany it. All source changes are in `frontend`. Deployment authorization, authentication and banking APIs continue to be handled by the existing backend.

@@ -36,8 +36,8 @@ export default function ReleaseStory() {
             ))}
           </ol>
           <div className="release-story-demo">
-            <span className="demo-data-label">Demonstration data · T002</span>
-            <h3>Try the release gate</h3>
+            <span className="demo-data-label">Sample release walkthrough · T002</span>
+            <h3>Explore the release gate</h3>
             <p>Acme Corp payment · Requested INR 7,000 · Transferred INR 0</p>
             <dl><dt>Authoritative payment status</dt><dd>FAILED</dd></dl>
             <label>Candidate claim

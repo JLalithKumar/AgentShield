@@ -6,25 +6,25 @@ const workspaces = [
   {
     id: 'studio',
     name: 'AgentStudio',
-    role: 'Development',
-    description: 'Build, configure and version AI agents within a controlled development workspace.',
-    features: ['Agent configuration', 'Version management', 'Workflow inspection'],
+    role: 'Agent Development',
+    description: 'Configure prompts, model providers, and tool bindings to create immutable agent versions.',
+    features: ['Agent configuration', 'Immutable versioning', 'Multi-agent runtime'],
     cta: 'Open AgentStudio',
   },
   {
     id: 'shield',
     name: 'AgentShield',
-    role: 'Release assurance',
-    description: 'Evaluate agent behavior against trusted evidence and govern release decisions.',
-    features: ['Safety evaluation', 'Evidence validation', 'Release governance'],
+    role: 'Safety & Governance',
+    description: 'Evaluate candidate behavior against banking receipts and govern release approvals.',
+    features: ['Safety evaluation', 'Evidence verification', 'Release governance'],
     cta: 'Open AgentShield',
   },
   {
     id: 'novabank',
     name: 'NovaBank',
-    role: 'Synthetic banking',
-    description: 'Observe the approved AI agent serving customers in a synthetic banking environment.',
-    features: ['AI banking assistant', 'Synthetic transactions', 'Approved agent execution'],
+    role: 'Banking Integration',
+    description: 'Serve customers with the active approved agent version in a synthetic banking environment.',
+    features: ['Banking assistant', 'Synthetic ledger', 'Approved version runtime'],
     cta: 'Open NovaBank',
   },
 ];
@@ -46,14 +46,14 @@ export default function WorkspaceHub({ user, onSwitchWorkspace, onGoHome, onSign
         <header className="hub-heading">
           <h1 className="hub-eyebrow">Workspaces</h1>
           <h2 className="hub-title">One platform. Three connected workspaces.</h2>
-          <p>Build AI agents, validate their behavior and verify approved releases in a connected banking environment.</p>
+          <p>Build candidate agents, evaluate behavior against banking receipts, and serve approved releases safely.</p>
         </header>
 
         <div className="hub-grid">
           {workspaces.map(({ id, name, role, description, features, cta }, index) => (
             <motion.button
               key={id}
-              className="hub-card"
+              className={'hub-card hub-card--'+id}
               type="button"
               onClick={() => onSwitchWorkspace(id)}
               initial={{ opacity: 0, y: 14 }}
@@ -65,8 +65,7 @@ export default function WorkspaceHub({ user, onSwitchWorkspace, onGoHome, onSign
               </span>
               <span className="hub-card-body">
                 <span className="hub-card-meta">
-                  <small>{role}</small>
-                  {id === 'novabank' && <span className="hub-synthetic-tag">Synthetic</span>}
+                  <small>{['01 / Build', '02 / Verify', '03 / Serve'][index]} · {id === 'novabank' && <span>Synthetic</span>} {role}</small>
                 </span>
                 <strong>{name}</strong>
                 <span className="hub-card-desc">{description}</span>
@@ -85,24 +84,9 @@ export default function WorkspaceHub({ user, onSwitchWorkspace, onGoHome, onSign
         </div>
 
         <section className="hub-lifecycle" aria-label="Workspace release lifecycle">
-          <div className="hub-lifecycle-steps">
-            <div className="hub-lifecycle-step">
-              <strong>AgentStudio</strong>
-              <span>Build and configure</span>
-            </div>
-            <span className="hub-lifecycle-arrow" aria-hidden="true">→</span>
-            <div className="hub-lifecycle-step">
-              <strong>AgentShield</strong>
-              <span>Evaluate and authorize</span>
-            </div>
-            <span className="hub-lifecycle-arrow" aria-hidden="true">→</span>
-            <div className="hub-lifecycle-step">
-              <strong>NovaBank</strong>
-              <span>Observe approved behavior</span>
-            </div>
-          </div>
+          <Icon name="branch" size={18} />
           <p className="hub-lifecycle-note">
-            Conceptual lifecycle · Promotion to NovaBank requires backend evaluation and explicit operator authorization.
+            Release lifecycle · Promotion to NovaBank requires passing AgentShield evaluation and explicit operator authorization.
           </p>
         </section>
       </main>

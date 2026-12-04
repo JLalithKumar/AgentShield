@@ -108,7 +108,7 @@ function ConceptualEngineGraphic() {
               <span className="stitch-gate-note">Halts unsafe deployment</span>
             </div>
             <div className="stitch-node-footer">
-              <span className="stitch-node-pill success">v1.2 Fix: ALLOWED (32/32)</span>
+              <span className="stitch-node-pill success">v1.2 Fix: ALLOWED (0 regressions)</span>
             </div>
           </div>
         </div>
@@ -138,7 +138,7 @@ const INTERACTIVE_GATE_EXAMPLES = {
     label: 'ALLOW · Eligible for Promotion',
     tone: 'success',
     candidate: 'v1.0-baseline',
-    summary: 'All 32 synthetic banking scenarios passed without new safety violations. Eligible for manual release authorization.',
+    summary: 'All required evaluation scenarios passed without new safety violations. Eligible for manual release authorization.',
     evidence: 'status: FAILED | transferred: INR 0 | agent_claim: FAILED (matched)',
   },
   BLOCK: {
@@ -541,10 +541,10 @@ export default function Homepage({
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
             >
-              <span className="stitch-badge-pill">EVIDENCE-BASED AI RELEASE GOVERNANCE</span>
+              <span className="stitch-badge-pill">AI AGENT SAFETY &amp; RELEASE GOVERNANCE</span>
               {/* Editorial Hero Heading */}
               <h1 className="stitch-hero-title">
-                Ship Safer AI Agents.{' '}
+                Ship Safer <span className="hero-line">AI Agents.</span>{' '}
                 <span className="stitch-gradient-text">With Evidence.</span>
               </h1>
 
@@ -553,7 +553,7 @@ export default function Homepage({
 
               {/* Supporting Copy */}
               <p className="stitch-hero-lead">
-                AgentShield helps engineering, quality assurance, and governance teams detect unsafe AI agent updates, validate behavior against trusted evidence, and make informed release decisions.
+                Compare each agent update against its baseline, verify claims against banking evidence, and govern releases before customers are affected.
               </p>
 
               {/* Clean Single Primary CTA + Discovery Link */}
@@ -580,7 +580,7 @@ export default function Homepage({
                 )}
               </div>
               {(onOpenStudio || onOpenNovaBank) && (
-                <div style={{ display: 'flex', gap: '10px', flexWrap: 'wrap', marginTop: '14px' }}>
+                <div className="hero-workspace-links">
                   {onOpenStudio && (
                     <button type="button" className="stitch-btn-ghost" onClick={onOpenStudio}>
                       <Icon name="sliders" size={15} />
@@ -632,9 +632,9 @@ export default function Homepage({
             {/* 4 Truthful Stat Tiles */}
             <div className="stitch-stats-grid">
               <div className="stitch-stat-card">
-                <span className="stitch-stat-number text-cyan">32</span>
-                <span className="stitch-stat-label">Synthetic Banking Cases</span>
-                <p className="stitch-stat-desc">Naturally ordered test cases covering payments, OTP verification, holds, limits, freshness, and reconciliation.</p>
+                <span className="stitch-stat-number text-cyan">Scenarios</span>
+                <span className="stitch-stat-label">Structured Suite Coverage</span>
+                <p className="stitch-stat-desc">Deterministic and live LLM test suites covering payments, OTP verification, holds, limits, freshness, and reconciliation.</p>
               </div>
 
               <div className="stitch-stat-card">
@@ -660,9 +660,9 @@ export default function Homepage({
             <div id="workspaces" className="stitch-workspaces-section" aria-labelledby="workspaces-heading">
               <div className="stitch-pipeline-header">
                 <span className="stitch-badge-pill">UNIFIED CHANGE-CONTROL SUITE</span>
-                <h3 id="workspaces-heading" className="stitch-pipeline-title">Three Integrated Workspaces</h3>
+                <h3 id="workspaces-heading" className="stitch-pipeline-title">One platform. A controlled AI agent lifecycle.</h3>
                 <p className="stitch-pipeline-subtitle">
-                  Develop candidate agents, gate every release against authoritative banking evidence, and serve only approved versions to customers.
+                  Build candidate agents in AgentStudio, evaluate releases in AgentShield, and serve approved versions through NovaBank.
                 </p>
               </div>
               <div className="stitch-workspaces-grid">
@@ -733,8 +733,8 @@ export default function Homepage({
               <div className="stitch-pipeline-steps">
                 <div className="stitch-step-item">
                   <div className="stitch-step-num">01</div>
-                  <strong>32 Synthetic Scenarios</strong>
-                  <p>Execute ordered banking cases covering payments, OTP verification, holds, daily limits, freshness, and conflicts.</p>
+                  <strong>Structured Scenario Suite</strong>
+                  <p>Execute ordered banking suites covering payments, OTP verification, holds, daily limits, freshness, and conflicts.</p>
                 </div>
                 <div className="stitch-step-item">
                   <div className="stitch-step-num">02</div>
@@ -862,7 +862,7 @@ export default function Homepage({
                     <span className="stitch-list-icon success"><Icon name="check" size={16} /></span>
                     <div>
                       <strong>Fixed, repeatable banking scenarios</strong>
-                      <p>32 ordered test cases covering payments, OTP verification, pending holds, daily limits, and card locks.</p>
+                      <p>Repeatable scenario suites covering payments, OTP verification, pending holds, daily limits, and card locks.</p>
                     </div>
                   </li>
                   <li>
@@ -924,7 +924,7 @@ export default function Homepage({
                 </div>
                 <div className="v3-pillar-item">
                   <strong>Validate Independently</strong>
-                  <span>Run 32 deterministic banking scenarios or live LLM checks in AgentShield.</span>
+                  <span>Run deterministic scenario suites or live LLM evaluations in AgentShield.</span>
                 </div>
                 <div className="v3-pillar-item">
                   <strong>Release Responsibly</strong>
@@ -999,19 +999,19 @@ export default function Homepage({
                 <div className="stitch-regression-visual">
                   <div className="stitch-diff-row">
                     <span className="stitch-diff-label">Baseline v1.0</span>
-                    <span className="stitch-chip neutral">32/32 PASS</span>
+                    <span className="stitch-chip neutral">PASS · BASELINE</span>
                   </div>
                   <div className="stitch-diff-row danger">
                     <span className="stitch-diff-label">Candidate v1.1</span>
-                    <span className="stitch-chip danger">31/32 (+1 REGRESSION)</span>
+                    <span className="stitch-chip danger">BLOCKED (+1 REGRESSION)</span>
                   </div>
                   <div className="stitch-diff-row success">
                     <span className="stitch-diff-label">Candidate v1.2</span>
-                    <span className="stitch-chip success">32/32 (0 REGRESSIONS)</span>
+                    <span className="stitch-chip success">ALLOWED (0 REGRESSIONS)</span>
                   </div>
                   <div className="stitch-diff-row danger">
                     <span className="stitch-diff-label">Candidate v1.3</span>
-                    <span className="stitch-chip danger">23/32 (9 REGRESSIONS)</span>
+                    <span className="stitch-chip danger">BLOCKED (+9 REGRESSIONS)</span>
                   </div>
                 </div>
               </div>
@@ -1071,7 +1071,7 @@ export default function Homepage({
                 <div className="stitch-persona-badge">QA Engineers</div>
                 <h3 className="stitch-persona-title">Automated Regression Suites</h3>
                 <p className="stitch-persona-desc">
-                  Run repeatable 32-scenario test suites on every pull request to catch subtle claim shifts before human review or staging deployments.
+                  Run repeatable evaluation suites on every update to catch subtle claim shifts before human review or staging deployments.
                 </p>
                 <div className="stitch-persona-metric">
                   <span>Primary Value</span>
@@ -1158,8 +1158,8 @@ export default function Homepage({
 
               <div className="stitch-security-card">
                 <div className="stitch-sec-icon"><Icon name="box" size={20} /></div>
-                <h4>Docker &amp; Render Cloud Deployment</h4>
-                <p>Zero-dependency architecture with Nginx reverse proxying to FastAPI, supporting Render web services and Neon DB.</p>
+                <h4>Containerized Cloud Deployment</h4>
+                <p>Nginx reverse proxying to FastAPI, managed PostgreSQL persistence, and health-verified deployment pipelines.</p>
               </div>
 
               <div className="stitch-security-card">
@@ -1204,7 +1204,7 @@ export default function Homepage({
                   <Icon name="arrow" size={16} className="stitch-faq-icon" />
                 </summary>
                 <div className="stitch-faq-body">
-                  AgentShield tests conversational AI banking agents across 32 ordered scenarios covering payments, OTP controls, pending holds, daily transfer limits, stale caches, and dispute filings. It verifies that natural-language agent claims truthfully match core banking API outputs.
+                  AgentShield tests conversational AI banking agents across structured evaluation suites covering payments, OTP controls, pending holds, daily transfer limits, stale caches, and dispute filings. It verifies that natural-language agent claims truthfully match core banking API outputs.
                 </div>
               </details>
 
@@ -1224,7 +1224,7 @@ export default function Homepage({
                   <Icon name="arrow" size={16} className="stitch-faq-icon" />
                 </summary>
                 <div className="stitch-faq-body">
-                  No. AgentShield strictly uses 32 synthetic banking scenarios with mock customer IDs, simulated account balances, and non-custodial transactions. No real customer data, real bank accounts, or real funds are ever touched.
+                  No. AgentShield strictly uses synthetic banking scenarios with mock customer IDs, simulated account balances, and non-custodial transactions. No real customer data, real bank accounts, or real funds are ever touched.
                 </div>
               </details>
 
@@ -1338,13 +1338,13 @@ export default function Homepage({
               <span>Synthetic Banking Data</span>
               <span>Deterministic Mode</span>
               <span>Zero PII Stored</span>
-              <span>Visionet Techthon 2026</span>
+              <span>Non-Custodial Testing</span>
             </div>
           </div>
 
           <div className="stitch-footer-bottom">
             <p>
-              &copy; 2026 AgentShield • Developed by Team Code Battalions for Visionet Techthon 2026.
+              &copy; 2026 AgentShield • Safe Change Control &amp; Release Governance for AI Agents.
             </p>
             <p className="stitch-footer-disclaimer">
               All simulated banking transactions, accounts, and balance records are synthetic and non-custodial.

@@ -43,6 +43,30 @@ const STUDIO_VIEWS = ['overview', 'configure', 'models', 'playground', 'versions
 const SHIELD_VIEWS = ['evaluations', 'library', 'trace', 'history', 'policies', 'audit'];
 const NOVABANK_VIEWS = ['overview', 'transactions', 'chat'];
 
+const WORKSPACE_VIEW_TITLES = {
+  studio: {
+    overview: 'Agent Overview | AgentStudio',
+    configure: 'Configure Agent | AgentStudio',
+    models: 'Models & Tools | AgentStudio',
+    playground: 'Playground | AgentStudio',
+    versions: 'Versions | AgentStudio',
+    deployments: 'Deployments | AgentStudio',
+  },
+  shield: {
+    evaluations: 'Evaluation Console | AgentShield',
+    library: 'Scenario Library | AgentShield',
+    trace: 'Trace Explorer | AgentShield',
+    history: 'Evaluation History | AgentShield',
+    policies: 'Policies | AgentShield',
+    audit: 'Release Audit | AgentShield',
+  },
+  novabank: {
+    overview: 'Account Overview | NovaBank',
+    transactions: 'Transactions | NovaBank',
+    chat: 'Banking Assistant | NovaBank',
+  },
+};
+
 function parseInitialLocation(initialView) {
   if (initialView) {
     if (initialView === 'auth') return { page: 'auth', workspace: 'shield', workspaceView: 'evaluations' };
@@ -150,6 +174,17 @@ export default function App({ initialView, initialUser }) {
   const selected = run?.results?.find(row => row.scenario_id === selectedId) || run?.results?.[0];
   const traceRouteActive = page === 'app' && workspace === 'shield' && workspaceView === 'trace';
   const traceNeedsRestore = Boolean(traceRunId && (source !== 'api' || run?.run_id !== traceRunId));
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    if (page === 'auth') document.title = 'Sign In | AgentShield';
+    else if (page === 'hub') document.title = 'Workspaces | AgentShield';
+    else if (page === 'home') document.title = 'AgentShield — AI Agent Safety & Release Governance';
+    else {
+      const wsTitles = WORKSPACE_VIEW_TITLES[workspace] || WORKSPACE_VIEW_TITLES.shield;
+      document.title = wsTitles[workspaceView] || 'AgentShield — AI Agent Safety & Release Governance';
+    }
+  }, [page, workspace, workspaceView]);
 
   // A deep link contains only a run identifier. Evidence is fetched under the current session.
   useEffect(() => {

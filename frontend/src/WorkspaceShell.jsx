@@ -1,67 +1,69 @@
 import { useRef, useState } from 'react';
 import Icon from './Icon';
+import WorkspaceArtwork from './components/scenes/WorkspaceArtwork';
+import './workspace-design.css';
 import { SCENARIOS } from './demoResults';
 
 const categoryTotal = new Set(SCENARIOS.map(s => s.category).filter(Boolean)).size;
 
 const WORKSPACE_PAGES = {
   studio: {
-    overview: ['Agent Overview', 'command', 'AgentStudio — Agent Overview', 'Manage your Banking Assistant, inspect its active approved configuration, and review deployment readiness.'],
-    configure: ['Configure Agent', 'sliders', 'AgentStudio — Configure Agent', 'Edit prompts, model providers, and tool bindings to save immutable candidate versions.'],
-    models: ['Models and Tools', 'server', 'AgentStudio — Models & Banking Tools', 'Inspect Ollama and Groq provider health, discovered tool-calling models, and allowlisted sandbox tools.'],
-    playground: ['Playground', 'play', 'AgentStudio — Live Agent Playground', 'Test immutable candidate versions directly against live LLM inference and banking sandbox receipts.'],
-    versions: ['Versions', 'branch', 'AgentStudio — Immutable Versions', 'Browse SHA-256 hashed agent snapshots, clone drafts, and compare configuration differences.'],
-    deployments: ['Deployments', 'shield', 'AgentStudio — Controlled Deployments', 'Submit candidates to AgentShield Release Gate V2, track approvals, and perform audited rollbacks.'],
+    overview: ['Agent Overview', 'command', 'Agent Overview', 'Inspect active configuration, approved versions, and deployment readiness.'],
+    configure: ['Configure Agent', 'sliders', 'Configure Agent', 'Edit prompts, model providers, and tool bindings to save immutable candidate versions.'],
+    models: ['Models and Tools', 'server', 'Models & Banking Tools', 'Inspect Ollama and Groq provider health, discovered models, and allowlisted banking tools.'],
+    playground: ['Playground', 'play', 'Agent Playground', 'Run live inference against immutable candidate versions and banking receipts.'],
+    versions: ['Versions', 'branch', 'Immutable Versions', 'Browse SHA-256 agent snapshots, clone drafts, and compare configuration diffs.'],
+    deployments: ['Deployments', 'shield', 'Controlled Deployments', 'Submit candidates to Release Gate V2, track approvals, and perform rollbacks.'],
   },
   shield: {
     evaluations: [
       'Evaluation Console',
       'command',
-      'Agent Evaluation Console',
-      'Compare agent versions against baseline policies, validate banking evidence, and review automated release readiness decisions.',
+      'Evaluation Console',
+      'Compare agent candidates against baselines, verify banking evidence, and review release verdicts.',
     ],
     library: [
       'Scenario Library',
       'layers',
       'Scenario Library',
-      `Explore ${SCENARIOS.length} synthetic banking scenarios across ${categoryTotal} functional domains with expected agent behaviors and API outcomes.`,
+      `Explore ${SCENARIOS.length} banking scenarios across ${categoryTotal} functional domains with expected claims and API outcomes.`,
     ],
     trace: [
       'Trace Explorer',
       'activity',
       'Trace Explorer',
-      'Inspect scenario evidence, compare agent claims against banking APIs, and view observable execution timelines.',
+      'Compare agent claims against banking receipts across observable execution steps.',
     ],
     history: [
       'Evaluation History',
       'clock',
       'Evaluation History',
-      'Find saved backend evaluation runs and inspect their recorded evidence.',
+      'Inspect persisted evaluation runs and recorded release evidence.',
     ],
     policies: [
       'Policies',
       'lock',
-      'AgentShield Safety Policies',
-      'Inspect deterministic safety policies and Release Gate V2 rules governing ALLOW, BLOCK, and REVIEW decisions.',
+      'Safety Policies',
+      'Review Release Gate V2 deterministic rules governing ALLOW, BLOCK, and REVIEW verdicts.',
     ],
     audit: [
       'Release Audit',
       'file',
-      'Release Audit & Assurance Reports',
-      'Review immutable deployment controller logs and download JSON/PDF Release Assurance Reports.',
+      'Release Audit & Reports',
+      'Review deployment authorization logs and export JSON or PDF Release Assurance Reports.',
     ],
   },
   novabank: {
-    overview: ['Account Overview', 'building', 'NovaBank — Customer Account Overview', 'Synthetic retail & corporate banking balances backed by the AgentShield banking sandbox.'],
-    transactions: ['Transactions', 'layers', 'NovaBank — Synthetic Transactions', 'Authoritative synthetic ledger records including TXN-T002 and refund histories.'],
-    chat: ['Customer AI Chat', 'pulse', 'NovaBank — AI Banking Assistant', 'Customer-facing chat dynamically served exclusively by the currently approved agent configuration.'],
+    overview: ['Account Overview', 'building', 'Account Overview', 'Synthetic retail and corporate banking balances backed by the non-custodial ledger.'],
+    transactions: ['Transactions', 'layers', 'Synthetic Transactions', 'Non-custodial synthetic ledger records inspected by approved banking tools.'],
+    chat: ['Banking Assistant', 'pulse', 'Banking Assistant', 'Customer-facing assistant served exclusively by the currently approved agent version.'],
   },
 };
 
 const WORKSPACES = [
   { id: 'studio', label: 'AgentStudio', sub: 'Development', href: '/studio/overview' },
   { id: 'shield', label: 'AgentShield', sub: 'Safety & Gate', href: '/app/evaluations' },
-  { id: 'novabank', label: 'NovaBank', sub: 'Customer App', href: '/novabank/chat' },
+  { id: 'novabank', label: 'NovaBank', sub: 'Banking App', href: '/novabank/chat' },
 ];
 
 export default function WorkspaceShell({
@@ -83,6 +85,7 @@ export default function WorkspaceShell({
   const pages = WORKSPACE_PAGES[workspace] || WORKSPACE_PAGES.shield;
   const fallbackKey = Object.keys(pages)[0];
   const [label, , title, description] = pages[view] || pages[fallbackKey];
+  const product = { studio: 'Agent workbench', shield: 'Release assurance', novabank: 'Synthetic banking' }[workspace];
   const activeWsMeta = WORKSPACES.find((w) => w.id === workspace) || WORKSPACES[1];
 
   function choose(id) {
@@ -92,6 +95,7 @@ export default function WorkspaceShell({
 
   return (
     <div
+      data-product={workspace} data-view={view}
       className={`workspace ${sidebarCollapsed ? 'sidebar-collapsed' : ''}`}
       onKeyDown={event => {
         if (expanded && event.key === 'Escape') {
@@ -113,8 +117,8 @@ export default function WorkspaceShell({
               <Icon name={workspace === 'novabank' ? 'building' : (workspace === 'studio' ? 'sliders' : 'shield')} size={26} />
             </span>
             <span>
-              <strong>AgentShield</strong>
-              <small>{activeWsMeta.label === 'AgentShield' ? activeWsMeta.sub : activeWsMeta.label}</small>
+              <strong>{activeWsMeta.label}</strong>
+              <small>{product}</small>
             </span>
           </button>
           <button
@@ -132,11 +136,11 @@ export default function WorkspaceShell({
         <div id="sidebar-content" className={`sidebar-content ${expanded ? 'expanded' : ''}`}>
           <div className="workspace-card" role="region" aria-label="Current Workspace">
             <span className="workspace-avatar" aria-hidden="true">
-              {user ? (user.full_name ? user.full_name.charAt(0).toUpperCase() : 'U') : 'CB'}
+              {user ? (user.full_name ? user.full_name.charAt(0).toUpperCase() : 'U') : 'AS'}
             </span>
             <div>
-              <small>{user ? 'Logged in as' : 'Workspace'}</small>
-              <strong>{user ? user.full_name : 'Code Battalions'}</strong>
+              <small>{user ? 'Logged in as' : 'Session'}</small>
+              <strong>{user ? user.full_name : 'Guest Access'}</strong>
             </div>
           </div>
           {onSwitchWorkspace && expanded && (
@@ -169,6 +173,7 @@ export default function WorkspaceShell({
                 <span>AgentShield Home</span>
               </button>
             )}
+            <small className="rail-section">{product}</small>
             {Object.entries(pages).map(([id, [name, icon]]) => (
               <button
                 key={id}
@@ -188,10 +193,10 @@ export default function WorkspaceShell({
             ))}
           </nav>
           <footer className="sidebar-footer">
-            <Icon name="building" size={20} aria-hidden="true" />
+            <Icon name={workspace === 'novabank' ? 'building' : 'shield'} size={20} aria-hidden="true" />
             <div>
-              <strong>Visionet Techthon 2026</strong>
-              <small>AI Release Assurance Suite</small>
+              <strong>AgentShield Platform</strong>
+              <small>{product}</small>
             </div>
           </footer>
         </div>
@@ -246,7 +251,7 @@ export default function WorkspaceShell({
 
           <div className="topbar-actions">
             <div className="environment" role="status" aria-label="System environment">
-              <span>{workspace === 'novabank' ? 'Local Sandbox · Synthetic Banking' : `Local Sandbox · ${SCENARIOS.length} Scenarios`}</span>
+              <span>{workspace === 'novabank' ? 'Synthetic Banking' : 'Controlled Sandbox'}</span>
             </div>
 
             {user ? (
@@ -278,8 +283,12 @@ export default function WorkspaceShell({
         </header>
         <main className="content" id="main-content" tabIndex={-1}>
           <header className="page-heading workspace-page-heading" key={`${workspace}-${view}`}>
-            <h1>{title}</h1>
-            <p>{description}</p>
+            <div className="workspace-intro">
+              <span className="workspace-kind">{product}</span>
+              <h1 aria-label={title}>{title.includes(' — ') ? title.split(' — ')[1] : title}</h1>
+              <p>{description}</p>
+            </div>
+            <div className="workspace-heading-art" aria-hidden="true"><WorkspaceArtwork id={workspace} /></div>
           </header>
           {children}
         </main>

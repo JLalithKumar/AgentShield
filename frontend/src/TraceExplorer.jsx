@@ -289,11 +289,11 @@ function ExecutionTimeline({ events, row, run, source }) {
   }
 
   return (
-    <section className="panel timeline-panel" aria-label="Observable execution timeline">
+    <section id="trace-sequence" tabIndex={-1} className="panel timeline-panel" aria-label="Observable execution timeline">
       <header className="panel-heading">
         <div>
           <h2>F. Multi-Agent Observable Execution Timeline</h2>
-          <p>{source === 'demo' ? 'Demonstration data showing an illustrative execution sequence.' : 'Recorded evidence for this scenario. Select an event to inspect its public metadata.'}</p>
+          <p>{source === 'demo' ? 'Sample data showing an illustrative execution sequence.' : 'Recorded evidence for this scenario. Select an event to inspect its public metadata.'}</p>
         </div>
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
           {row.duration_ms != null && <Badge tone="neutral">{row.duration_ms} ms</Badge>}
@@ -362,6 +362,7 @@ function ExecutionTimeline({ events, row, run, source }) {
                 key={`${ev.sequence_number}-${i}`}
                 type="button"
                 className={`timeline-step-btn ${i === activeIdx ? 'active' : ''} ${isFirstViolationStep ? 'violation' : ''} ${activeReplay && i === activeIdx ? 'is-replaying' : ''}`}
+                data-component={String(ev.component || '').toLowerCase().replaceAll('_', ' ')}
                 aria-pressed={i === activeIdx}
                 onClick={() => selectStep(i)}
               >
@@ -414,7 +415,7 @@ export default function TraceExplorer({ run, source, selected, onSelect, onPrevi
     action={<div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'center' }}>
       {onHistory && <button className="secondary" onClick={onHistory}>Open Evaluation History</button>}
       {restoreError && <button className="secondary" onClick={onRetryRestore}>Retry saved trace</button>}
-      {!restoring && <button className="secondary" disabled={loading} onClick={onPreview}>Load demo trace</button>}
+      {!restoring && <button className="secondary" disabled={loading} onClick={onPreview}>Load sample trace</button>}
     </div>}>
     {restoring ? 'Retrieving recorded evidence from the backend.' : restoreError || 'Open a saved evaluation from History, run a new evaluation, or preview a synthetic trace.'}
   </EmptyState></section>;
@@ -422,7 +423,8 @@ export default function TraceExplorer({ run, source, selected, onSelect, onPrevi
   const failedCount = run.results.filter(r => r.passed === false).length;
   const visibleIndexRows = onlyFailed ? run.results.filter(r => r.passed === false) : run.results;
 
-  return <div className="stack"><RunInfo source={source} run={run} />
+  return <div className="stack"><div className="trace-navigation"><RunInfo source={source} run={run} />
+    <nav aria-label="Trace inspection"><a href="#trace-evidence">Evidence details</a><a href="#trace-sequence">Execution timeline</a></nav></div>
     <div className="trace-layout">
       <section className="panel">
         <header className="panel-heading">
@@ -445,7 +447,7 @@ export default function TraceExplorer({ run, source, selected, onSelect, onPrevi
               aria-pressed={onlyFailed}
               onClick={() => setOnlyFailed(true)}
             >
-              Regressions ({failedCount})
+              {run.results.some(r => verdict(r) === 'INCONCLUSIVE') ? 'Needs attention' : 'Regressions'} ({failedCount})
             </button>
           </div>
         )}
@@ -460,7 +462,7 @@ export default function TraceExplorer({ run, source, selected, onSelect, onPrevi
       </section>
       <div className="stack">
         <CriticalRegressionAlert row={selected} run={run} />
-        <EvidencePanel row={selected} run={run} />
+        <div id="trace-evidence" tabIndex={-1}><EvidencePanel row={selected} run={run} /></div>
         {source === 'api' && run.traceReplayUnavailable && <p className="notice" role="status">Saved runtime replay could not be retrieved. Reopen this evaluation in History to retry.</p>}
         {source === 'api' && selected?.multi_agent_trace && <p className="notice">Experimental multi-agent execution — evaluation only; deployment is disabled.</p>}
         <ExecutionTimeline key={`${run.run_id}-${selected?.scenario_id}`} events={source === 'api' && selected?.multi_agent_trace

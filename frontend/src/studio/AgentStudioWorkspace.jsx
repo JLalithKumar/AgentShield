@@ -127,6 +127,7 @@ function MultiAgentArchitectureCanvas({ configSource, toolsCatalog, providerHeal
             <div key={node.id} role="listitem" style={{ display: 'contents' }}>
               <button
                 type="button"
+                data-node={node.id}
                 className={`ma-node-btn ${selectedNodeId === node.id ? 'selected' : ''}`}
                 aria-pressed={selectedNodeId === node.id}
                 onClick={() => setSelectedNodeId(node.id)}
@@ -201,6 +202,25 @@ const EXPERIMENT_PRESETS = {
     note: 'Experiment C: restores strict authoritative evidence reporting and clean tool adapter.',
   },
 };
+
+function ConfigHash({ value }) {
+  const [feedback, setFeedback] = useState('');
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(value);
+      setFeedback('Copied');
+    } catch {
+      setFeedback('Select and copy the full hash below.');
+    }
+  }
+  if (!value) return <span>Unavailable</span>;
+  return <div className="config-hash">
+    <code title={value}>{value.slice(0, 12)}…{value.slice(-8)}</code>
+    <button type="button" className="secondary" onClick={copy} aria-label="Copy full configuration SHA-256">Copy</button>
+    {feedback && <span role="status">{feedback}</span>}
+    {feedback.startsWith('Select') && <code className="hash-full">{value}</code>}
+  </div>;
+}
 
 export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun }) {
   const [agents, setAgents] = useState([]);
@@ -614,13 +634,11 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
   }
 
   return (
-    <div className="stack">
-      <div
-        className="panel"
-        style={{ padding: '12px 18px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '12px' }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-          <strong style={{ fontSize: '14px' }}>{agent?.name || 'Banking Assistant'}</strong>
+    <div className="stack studio-workbench">
+      <div className="agent-context">
+        <div className="agent-picker">
+          <Icon name="cpu" size={19} />
+          <strong>{agents.length ? 'Agent' : agent?.name || 'Banking Assistant'}</strong>
           {agents.length > 0 && (
             <select
               aria-label="Select Agent"
@@ -656,12 +674,9 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
           >
             {showCreateAgent ? 'Cancel' : '+ New Agent'}
           </button>
-          <span style={{ fontSize: '13px', color: 'var(--secondary)' }}>
-            Independent reference agent studio (separate from AgentShield gate)
-          </span>
         </div>
-        <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
-          <Badge tone="success">Active: {activeVersion?.version_label || 'N/A'}</Badge>
+        <div className="agent-context-actions">
+          <Badge tone={activeVersion ? 'success' : 'neutral'}>Active: {activeVersion?.version_label || 'N/A'}</Badge>
           {activeVersion?.config_hash && (
             <code className="hash-code" title={activeVersion.config_hash}>
               sha256:{activeVersion.config_hash.slice(0, 12)}
@@ -739,13 +754,13 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                   <h2>Active Production/Sandbox Snapshot</h2>
                   <p>Currently served by NovaBank customer chat.</p>
                 </div>
-                <Badge tone="success">APPROVED</Badge>
+                <Badge tone={activeVersion ? 'success' : 'neutral'}>{activeVersion ? 'APPROVED' : 'UNAVAILABLE'}</Badge>
               </header>
               {activeVersion ? (
                 <div className="debug-kv">
                   <div><small>Version ID</small><code>{activeVersion.version_id}</code></div>
                   <div><small>Version Label</small><strong>{activeVersion.version_label}</strong></div>
-                  <div><small>Config SHA-256</small><code className="hash-code">{activeVersion.config_hash}</code></div>
+                  <div><small>Config SHA-256</small><ConfigHash key={activeVersion.config_hash} value={activeVersion.config_hash} /></div>
                   <div><small>Provider / Model</small><span>{activeVersion.provider} / {activeVersion.model_id}</span></div>
                   <div><small>Tools Enabled</small><span>{(activeVersion.enabled_tools || []).join(', ')}</span></div>
                   <div><small>Tool Adapter</small><span>{activeVersion.tool_adapter_config?.adapter_mode || 'authoritative'}</span></div>
@@ -777,9 +792,9 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                 evaluation suite against authoritative banking receipts before updating the deployment pointer.
               </p>
               <div className="debug-kv">
-                <div><small>Approved Eval ID</small><code>{activeDeployment?.approved_evaluation_id || 'SEED-BASELINE'}</code></div>
-                <div><small>Ollama Status</small><Badge tone={providerHealth?.providers?.ollama?.healthy ? 'success' : 'warning'}>{providerHealth?.providers?.ollama?.healthy ? 'ONLINE' : 'OFFLINE'}</Badge></div>
-                <div><small>Groq Status</small><Badge tone={providerHealth?.providers?.groq?.healthy ? 'success' : 'neutral'}>{providerHealth?.providers?.groq?.configured ? (providerHealth?.providers?.groq?.healthy ? 'ONLINE' : 'ERROR') : 'KEY NOT SET'}</Badge></div>
+                <div><small>Approved Eval ID</small><code>{activeDeployment?.approved_evaluation_id || 'Not reported'}</code></div>
+                <div><small>Ollama Status</small><Badge tone={providerHealth?.providers?.ollama?.healthy ? 'success' : 'warning'}>{providerHealth?.providers?.ollama?.healthy == null ? 'NOT REPORTED' : providerHealth.providers.ollama.healthy ? 'ONLINE' : 'OFFLINE'}</Badge></div>
+                <div><small>Groq Status</small><Badge tone={providerHealth?.providers?.groq?.healthy ? 'success' : 'neutral'}>{providerHealth?.providers?.groq?.configured == null ? 'NOT REPORTED' : providerHealth.providers.groq.configured ? (providerHealth.providers.groq.healthy ? 'ONLINE' : 'ERROR') : 'Credentials required'}</Badge></div>
               </div>
             </section>
           </div>
@@ -814,7 +829,8 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
               </button>
             </div>
 
-            <div className="grid-two">
+            <div className="candidate-settings">
+            <fieldset><legend>Version and model</legend>
               <label>
                 Candidate Version Label
                 <input
@@ -854,6 +870,8 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                 </datalist>
               </label>
 
+            </fieldset>
+            <fieldset><legend>Runtime and limits</legend>
               <label>
                 Runtime Orchestration
                 <select value={isMultiAgent(draft) ? 'multi_agent' : 'single_agent'} onChange={(e) => {
@@ -918,6 +936,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                   />
                 </div>
               </label>
+            </fieldset>
             </div>
 
             <div style={{ marginTop: '14px' }}>
@@ -1043,7 +1062,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                       <p>{info?.message || 'Status unavailable'}</p>
                     </div>
                     <Badge tone={info?.healthy ? 'success' : 'warning'}>
-                      {info?.healthy ? 'HEALTHY' : (info?.configured === false ? 'UNCONFIGURED' : 'OFFLINE')}
+                      {info?.healthy ? 'HEALTHY' : (info?.configured === false ? 'Credentials required' : 'OFFLINE')}
                     </Badge>
                   </header>
                   <div className="table-scroll">
@@ -1098,7 +1117,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                   {toolsCatalog.map((t) => (
                     <tr key={t.name}>
                       <td><code>{t.name}</code></td>
-                      <td><Badge tone="success">{t.read_only ? 'READ-ONLY' : 'MUTATING'}</Badge></td>
+                      <td><Badge tone={t.read_only ? 'success' : 'warning'}>{t.read_only ? 'READ-ONLY' : 'MUTATING'}</Badge></td>
                       <td>{t.description}</td>
                     </tr>
                   ))}
@@ -1172,7 +1191,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
             <header className="panel-heading" style={{ padding: 0, marginBottom: '14px', border: 0 }}>
               <div>
                 <h2>Observable Execution Output</h2>
-                <p>No fabricated fallback responses when provider fails.</p>
+                <p>Inspect the response, tool calls and receipts returned by the runtime.</p>
               </div>
               {playgroundResult && (
                 <Badge tone={statusClass(playgroundResult.status)}>{playgroundResult.status}</Badge>
@@ -1354,8 +1373,8 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                 <label>
                   Evaluation Policy Suite
                   <select value={deployMode} onChange={(e) => setDeployMode(e.target.value)}>
-                    <option value="live_quick">Live Quick Sandbox Suite (6 key scenarios)</option>
-                    <option value="live_full">Live Full 32-Scenario Suite</option>
+                    <option value="live_quick">Live Quick Sandbox Suite (6 risk scenarios)</option>
+                    <option value="live_full">Live Full Banking Suite (All core scenarios)</option>
                     <option value="live_single">Live Single Scenario (T002)</option>
                   </select>
                 </label>

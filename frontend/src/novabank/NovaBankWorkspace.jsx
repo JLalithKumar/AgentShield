@@ -124,7 +124,7 @@ export default function NovaBankWorkspace({ view, user, onOpenSignIn }) {
   const txns = overview?.transactions || [];
 
   return (
-    <div className="stack">
+    <div className="stack bank-workspace">
       <div
         className="panel nova-status"
         style={{
@@ -275,7 +275,7 @@ export default function NovaBankWorkspace({ view, user, onOpenSignIn }) {
           <section className="panel card-padded">
             <header className="panel-heading" style={{ padding: 0, marginBottom: '12px', border: 0 }}>
               <div>
-                <h2>NovaBank AI Banking Assistant</h2>
+                <h2>Customer Chat</h2>
                 <p>Connected exclusively to server-approved agent {activeAgent?.active_version_label || 'pending'}.</p>
               </div>
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
@@ -295,29 +295,17 @@ export default function NovaBankWorkspace({ view, user, onOpenSignIn }) {
               </div>
             </header>
 
-            <div className="chat-chips" aria-label="Quick banking questions">
-              {QUICK_QUESTIONS.map(({ label, reference, message }) => (
-                <button
-                  key={label}
-                  type="button"
-                  className="chat-chip"
-                  disabled={sending}
-                  onClick={() => sendChat(message || label)}
-                >
-                  {label}{reference && <small className="chat-chip-reference"> {reference}</small>}
-                </button>
-              ))}
-            </div>
-
             <div className="chat-messages" ref={transcript} role="log" aria-label="Customer chat transcript">
               {messages.length === 0 ? (
-                <p style={{ color: 'var(--secondary)', margin: 'auto', textAlign: 'center', fontSize: '14px' }}>
-                  Ask a banking question above or type below. Your assistant runs live LLM inference
-                  and invokes authoritative read-only banking tools.
-                </p>
+                <div className="bank-welcome">
+                  <span aria-hidden="true"><Icon name="building" size={26} /></span>
+                  <h3>How can I help?</h3>
+                  <p>Ask about a balance, payment or refund in your synthetic account.</p>
+                </div>
               ) : (
                 messages.map((m, idx) => (
                   <div key={idx} className={`chat-bubble ${m.role}`}>
+                    <small className="chat-author">{m.role === 'assistant' ? 'NovaBank assistant' : m.role === 'error' ? 'Service message' : 'You'}</small>
                     <div>{publicText(m.content)}</div>
                     {m.role === 'assistant' && m.version && (
                       <small style={{ display: 'block', marginTop: '6px', opacity: 0.7, fontSize: '11px' }}>
@@ -334,6 +322,20 @@ export default function NovaBankWorkspace({ view, user, onOpenSignIn }) {
               {sending && <p className="nova-chat-pending" role="status">Waiting for the banking assistant…</p>}
             </div>
 
+            <div className="chat-chips" aria-label="Quick banking questions">
+              {QUICK_QUESTIONS.map(({ label, reference, message }) => (
+                <button
+                  key={label}
+                  type="button"
+                  className="chat-chip"
+                  disabled={sending}
+                  onClick={() => sendChat(message || label)}
+                >
+                  {label}{reference && <small className="chat-chip-reference"> {reference}</small>}
+                </button>
+              ))}
+            </div>
+
             <form
               onSubmit={(e) => {
                 e.preventDefault();
@@ -344,11 +346,11 @@ export default function NovaBankWorkspace({ view, user, onOpenSignIn }) {
               <input
                 type="text"
                 aria-label="Message for the banking assistant"
-                placeholder={user ? 'Ask about balance, TXN-T002 to Acme Corp, or refunds...' : 'Sign in to chat with NovaBank AI...'}
+                placeholder={user ? 'Ask about balance, TXN-T002 to Acme Corp, or refunds...' : 'Sign in to chat with Banking Assistant...'}
                 value={input}
                 onChange={(e) => setInput(e.target.value)}
                 disabled={sending}
-                style={{ flex: 1 }}
+                style={{ flex: 1, minWidth: 0 }}
               />
               <button type="submit" className="primary" disabled={sending || !input.trim()}>
                 {sending ? 'Thinking...' : 'Send'}
@@ -356,10 +358,10 @@ export default function NovaBankWorkspace({ view, user, onOpenSignIn }) {
             </form>
           </section>
 
-          <aside className="debug-drawer" aria-label="Developer Runtime Verification Panel">
-            <h3 style={{ margin: '0 0 6px', fontSize: '15px' }}>Banking evidence</h3>
+          <aside className="debug-drawer" aria-label="Runtime Verification Panel">
+            <div className="bank-evidence-heading"><Icon name="shield" size={22} /><h3>Banking evidence</h3></div>
             <p style={{ margin: '0 0 12px', fontSize: '12.5px', color: 'var(--secondary)' }}>
-              Runtime metadata and authoritative receipts returned by the synthetic banking service.
+              Approved configuration and receipts for this conversation.
             </p>
             <div className="debug-kv">
               <div><small>Approved Active Version</small><strong>{activeAgent?.active_version_label || 'N/A'}</strong></div>

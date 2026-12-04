@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import SceneCanvas from './SceneCanvas';
@@ -12,15 +12,40 @@ import {
 } from './studioMaterials';
 
 const MODULE_SPECS = [
-  { id: 'studio', pos: [-2.35, 0.08, -1.1], base: '#C7D2FE', pulse: '#2563EB', reverse: false },
-  { id: 'runtime', pos: [-2.55, 0.08, 0.32], base: '#C7D2FE', pulse: '#4F46E5', reverse: false },
-  { id: 'evidence', pos: [-1.8, 0.08, 1.55], base: '#A7F3D0', pulse: '#14B8A6', reverse: false },
-  { id: 'evaluation', pos: [1.85, 0.08, -1.25], base: '#BAE6FD', pulse: '#06B6D4', reverse: true },
-  { id: 'governance', pos: [1.95, 0.08, 1.4], base: '#C7D2FE', pulse: '#4F46E5', reverse: true },
-  { id: 'novabank', pos: [2.68, 0.1, 0.05], base: '#A7F3D0', pulse: '#14B8A6', reverse: true },
+  { id: 'studio', pos: [-2.35, 0.08, -1.1], base: '#766ee6', pulse: '#2563EB', reverse: false },
+  { id: 'runtime', pos: [-2.55, 0.08, 0.32], base: '#766ee6', pulse: '#4F46E5', reverse: false },
+  { id: 'evidence', pos: [-1.8, 0.08, 1.55], base: '#47c6ae', pulse: '#14B8A6', reverse: false },
+  { id: 'evaluation', pos: [1.85, 0.08, -1.25], base: '#46b9d3', pulse: '#06B6D4', reverse: true },
+  { id: 'governance', pos: [1.95, 0.08, 1.4], base: '#766ee6', pulse: '#4F46E5', reverse: true },
+  { id: 'novabank', pos: [2.68, 0.1, 0.05], base: '#47c6ae', pulse: '#14B8A6', reverse: true },
 ];
 
-function IntelligenceCoreAssembly({ pointerRef, paused }) {
+function ProcessorContacts({ material }) {
+  const mesh = useRef(null);
+  useLayoutEffect(() => {
+    const transform = new THREE.Object3D();
+    let index = 0;
+    for (const side of [-1, 1]) {
+      for (const [count, x, y, spacing, size] of [
+        [12, side * 1.1, -0.09, 0.145, [0.24, 0.055, 0.06]],
+        [7, side * 0.78, 0.59, 0.12, [0.10, 0.012, 0.022]],
+      ]) {
+        transform.scale.fromArray(size);
+        for (let i = 0; i < count; i++) {
+          transform.position.set(x, y, (i - (count - 1) / 2) * spacing);
+          transform.updateMatrix();
+          mesh.current.setMatrixAt(index++, transform.matrix);
+        }
+      }
+    }
+    mesh.current.instanceMatrix.needsUpdate = true;
+    mesh.current.computeBoundingSphere();
+  }, []);
+  return <instancedMesh ref={mesh} args={[undefined, material, 38]}><boxGeometry /></instancedMesh>;
+}
+
+function IntelligenceCoreAssembly({ pointerRef, paused, selected, onInspect, markers }) {
+  const anchor = useMemo(() => new THREE.Vector3(), []);
   const viewportWidth = useThree(state => state.viewport.width);
   const rootRef = useRef(null);
   const gridMeshRef = useRef(null);
@@ -33,9 +58,9 @@ function IntelligenceCoreAssembly({ pointerRef, paused }) {
   const introRef = useRef(0);
 
   const resources = useMemo(() => {
-    const pcbTex = createCircuitBoardTexture('light');
-    const shadowTex = createContactShadowTexture(false);
-    const gridShader = createTechGridShader('#6366F1', '#06B6D4', 0.13);
+    const pcbTex = createCircuitBoardTexture('dark');
+    const shadowTex = createContactShadowTexture(true);
+    const gridShader = createTechGridShader('#668898', '#597a91', 0.17);
     const pathShaders = MODULE_SPECS.map(m => createEnergyPathShader(m.base, m.pulse, 0.52, m.reverse));
 
     // Central AI Processing Core geometries
@@ -74,7 +99,7 @@ function IntelligenceCoreAssembly({ pointerRef, paused }) {
     shieldGeo.rotateX(-Math.PI / 2);
     shieldGeo.center();
 
-    const standoffGeo = new THREE.CylinderGeometry(0.04, 0.04, 0.24, 14);
+    const standoffGeo = new THREE.CylinderGeometry(0.04, 0.04, 0.44, 14);
     const modBaseGeo = new THREE.ExtrudeGeometry(createRoundedRectShape(0.82, 0.65, 0.14), {
       depth: 0.12, bevelEnabled: true, bevelThickness: 0.03, bevelSize: 0.03, bevelSegments: 4,
     });
@@ -106,15 +131,15 @@ function IntelligenceCoreAssembly({ pointerRef, paused }) {
     });
     const tubeGeos = curves.map(c => new THREE.TubeGeometry(c, 32, 0.024, 8, false));
 
-    // Luminous Light-Theme Materials (machined silver bezel, frosted lavender deck, icy-blue glass & cyan shield glow)
+    // Anodized chassis, etched PCB and suspended optical cover.
     const chassisMetalMat = new THREE.MeshPhysicalMaterial({
-      color: '#CBD5E1',
+      color: '#51637d',
       metalness: 0.85,
       roughness: 0.2,
       clearcoat: 0.55,
     });
     const silverMat = new THREE.MeshPhysicalMaterial({
-      color: '#E2E8F0',
+      color: '#8195ae',
       metalness: 0.88,
       roughness: 0.16,
       clearcoat: 0.55,
@@ -126,7 +151,7 @@ function IntelligenceCoreAssembly({ pointerRef, paused }) {
       roughness: 0.15,
     });
     const frostDeckMat = new THREE.MeshPhysicalMaterial({
-      color: '#EEF2FF',
+      color: '#253550',
       metalness: 0.06,
       roughness: 0.18,
       clearcoat: 1.0,
@@ -140,13 +165,13 @@ function IntelligenceCoreAssembly({ pointerRef, paused }) {
       clearcoat: 0.85,
     });
     const whiteCeramicMat = new THREE.MeshPhysicalMaterial({
-      color: '#FFFFFF',
+      color: '#687e9a',
       metalness: 0.04,
       roughness: 0.16,
       clearcoat: 1.0,
     });
     const moduleChassisMat = new THREE.MeshPhysicalMaterial({
-      color: '#E2E8F0',
+      color: '#8195ae',
       metalness: 0.62,
       roughness: 0.25,
       clearcoat: 0.4,
@@ -158,9 +183,9 @@ function IntelligenceCoreAssembly({ pointerRef, paused }) {
       clearcoat: 0.85,
     });
     const glassMat = new THREE.MeshPhysicalMaterial({
-      color: '#E0F2FE',
+      color: '#42678f',
       transparent: true,
-      opacity: 0.48,
+      opacity: 0.38,
       roughness: 0.06,
       metalness: 0.04,
       clearcoat: 1.0,
@@ -173,9 +198,9 @@ function IntelligenceCoreAssembly({ pointerRef, paused }) {
       roughness: 0.14,
     });
     const channelGlowMat = new THREE.MeshStandardMaterial({
-      color: '#60A5FA',
-      emissive: '#38BDF8',
-      emissiveIntensity: 0.65,
+      color: '#142346',
+      emissive: '#334b97',
+      emissiveIntensity: 0.25,
       roughness: 0.18,
     });
     const shadowMat = new THREE.MeshBasicMaterial({
@@ -218,7 +243,7 @@ function IntelligenceCoreAssembly({ pointerRef, paused }) {
     resources.shadowTex?.dispose();
   }, [resources]);
 
-  useFrame((_, delta) => {
+  useFrame(({ camera }, delta) => {
     if (paused) return;
     const dt = Math.min(delta, 0.05);
     clockRef.current += dt;
@@ -236,25 +261,34 @@ function IntelligenceCoreAssembly({ pointerRef, paused }) {
     });
 
     if (rootRef.current) {
-      const driftY = Math.sin(t * 0.32) * 0.04;
       const targetX = pointerRef?.current?.active ? pointerRef.current.y * 0.05 : 0;
       const targetY = pointerRef?.current?.active ? pointerRef.current.x * 0.09 : 0;
       rootRef.current.rotation.x = THREE.MathUtils.lerp(rootRef.current.rotation.x, 0.14 + targetX, 0.05);
-      rootRef.current.rotation.y = THREE.MathUtils.lerp(rootRef.current.rotation.y, -0.16 + driftY + targetY, 0.05);
+      rootRef.current.rotation.y = THREE.MathUtils.lerp(rootRef.current.rotation.y, -0.34 + targetY, 0.05);
       rootRef.current.position.y = -0.16 + (1 - ease) * -0.14;
     }
 
     if (coreGlassRef.current) {
-      coreGlassRef.current.position.y = 0.28 + Math.sin(t * 1.15) * 0.014;
+      coreGlassRef.current.position.y = 0.53 + Math.sin(t * 1.15) * 0.014;
     }
     if (emblemRef.current) {
-      emblemRef.current.position.y = 0.17 + Math.sin(t * 1.15) * 0.01;
+      emblemRef.current.position.y = 0.57 + Math.sin(t * 1.15) * 0.01;
     }
 
+    rootRef.current.updateWorldMatrix(true, false);
+    for (const module of MODULE_SPECS) {
+      const label = markers.current[module.id];
+      if (!label) continue;
+      anchor.fromArray(module.pos).applyMatrix4(rootRef.current.matrixWorld).project(camera);
+      const x = ((1 + anchor.x) * 50).toFixed(1) + '%';
+      const y = ((1 - anchor.y) * 50).toFixed(1) + '%';
+      if (label.style.getPropertyValue('--anchor-x') !== x) label.style.setProperty('--anchor-x', x);
+      if (label.style.getPropertyValue('--anchor-y') !== y) label.style.setProperty('--anchor-y', y);
+    }
     resources.curves.forEach((curve, idx) => {
       const mesh = pulseRefs.current[idx];
       if (mesh) {
-        const progress = ((t * 0.36) + idx * 0.17) % 1;
+        const progress = ((t * 0.18) + idx * 0.17) % 1;
         const point = curve.getPointAt(MODULE_SPECS[idx].reverse ? 1 - progress : progress);
         mesh.position.copy(point);
         mesh.position.y += 0.03;
@@ -266,15 +300,16 @@ function IntelligenceCoreAssembly({ pointerRef, paused }) {
     });
   });
 
-  const sceneScale = Math.min(0.84, viewportWidth / 7.8);
+  const sceneScale = Math.min(0.92, viewportWidth / 7.6);
 
   return (
-    <group ref={rootRef} scale={sceneScale} rotation={[0.14, -0.16, 0]} position={[0, -0.16, 0]}>
+    <group ref={rootRef} scale={sceneScale} rotation={[0.14, -0.34, 0]} position={[0, -0.16, 0]}>
       <mesh ref={gridMeshRef} geometry={resources.floorGridGeo} material={resources.gridShader} position={[0, -0.18, 0]} />
       <mesh geometry={resources.shadowGeo} material={resources.shadowMat} position={[0, -0.17, 0]} />
 
       {/* Central Enterprise Intelligence Core */}
       <group>
+        <ProcessorContacts material={resources.silverMat} />
         <mesh geometry={resources.outerChassisGeo} material={resources.chassisMetalMat} position={[0, -0.02, 0]} />
         <mesh geometry={resources.frontLedGeo} material={resources.frontLedMat} position={[0, -0.01, 1.1]} />
         {[-1.1, 1.1].map(x => (
@@ -283,16 +318,16 @@ function IntelligenceCoreAssembly({ pointerRef, paused }) {
         <mesh geometry={resources.ceramicDeckGeo} material={resources.frostDeckMat} position={[0, 0.08, 0]} />
         <mesh geometry={resources.pcbGeo} material={resources.pcbMat} position={[0, 0.122, 0]} />
         <mesh geometry={resources.lightChannelGeo} material={resources.channelGlowMat} position={[0, 0.135, 0]} />
-        <mesh ref={emblemRef} geometry={resources.shieldGeo} material={resources.emblemGlowMat} position={[0, 0.17, 0]} />
+        <mesh ref={emblemRef} geometry={resources.shieldGeo} material={resources.emblemGlowMat} position={[0, 0.57, 0]} />
         {[
-          [-0.72, 0.18, -0.72],
-          [0.72, 0.18, -0.72],
-          [-0.72, 0.18, 0.72],
-          [0.72, 0.18, 0.72],
+          [-0.72, 0.32, -0.72],
+          [0.72, 0.32, -0.72],
+          [-0.72, 0.32, 0.72],
+          [0.72, 0.32, 0.72],
         ].map((pos, i) => (
           <mesh key={i} geometry={resources.standoffGeo} material={resources.silverMat} position={pos} />
         ))}
-        <mesh ref={coreGlassRef} geometry={resources.glassPlateGeo} material={resources.glassMat} position={[0, 0.28, 0]} />
+        <mesh ref={coreGlassRef} geometry={resources.glassPlateGeo} material={resources.glassMat} position={[0, 0.53, 0]} />
       </group>
 
       {/* Curved GLSL flowing-energy pathways & signal packets */}
@@ -307,7 +342,8 @@ function IntelligenceCoreAssembly({ pointerRef, paused }) {
 
       {/* 6 Distinct Connected Ecosystem Modules */}
       {MODULE_SPECS.map((mod, idx) => (
-        <group key={mod.id} position={mod.pos}>
+        <group key={mod.id} position={mod.pos} onClick={event => { event.stopPropagation(); onInspect(mod.id); }}>
+          {selected === mod.id && <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.06, 0]}><ringGeometry args={[0.56, 0.59, 48]} /><meshBasicMaterial color="#aaf2ff" /></mesh>}
           <mesh geometry={resources.modBaseGeo} material={resources.moduleChassisMat} />
 
           {mod.id === 'studio' && (
@@ -363,10 +399,10 @@ function IntelligenceCoreAssembly({ pointerRef, paused }) {
   );
 }
 
-export default function EcosystemScene({ pointerRef, paused, onReady }) {
+export default function EcosystemScene({ pointerRef, paused, onReady, selected, onInspect, markers }) {
   return (
-    <SceneCanvas camera={{ position: [0, 3.25, 6.45], fov: 34 }} lighting="light-studio" paused={paused} onReady={onReady}>
-      <IntelligenceCoreAssembly pointerRef={pointerRef} paused={paused} />
+    <SceneCanvas camera={{ position: [0, 4.45, 5.8], fov: 34 }} lighting="cinematic" paused={paused} onReady={onReady}>
+      <IntelligenceCoreAssembly pointerRef={pointerRef} paused={paused} selected={selected} onInspect={onInspect} markers={markers} />
     </SceneCanvas>
   );
 }

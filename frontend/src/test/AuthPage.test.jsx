@@ -45,7 +45,8 @@ describe('AuthPage Enterprise 3D Experience', () => {
     expect(screen.getAllByText('AgentShield').length).toBeGreaterThan(0);
     expect(screen.getByText('Trust every')).toBeInTheDocument();
     expect(screen.getByText('AI agent release.')).toBeInTheDocument();
-    expect(screen.getAllByText(/Team Code Battalions/i).length).toBeGreaterThan(0);
+    expect(screen.queryByText(/Team Code Battalions|Visionet|Techthon/i)).not.toBeInTheDocument();
+    expect(screen.getAllByText(/AgentShield · Evidence-Based Release Governance/i).length).toBeGreaterThan(0);
 
     // Removed outdated template clutter & metrics
     expect(screen.queryByText('Enterprise AI Release Governance')).not.toBeInTheDocument();

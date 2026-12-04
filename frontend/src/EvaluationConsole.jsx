@@ -13,7 +13,9 @@ const categoryCount = new Set(SCENARIOS.map(s => s.category).filter(Boolean)).si
 function Workflow({ onBrowse }) {
   return (
     <aside className="workflow">
-      <h2>Five-stage workflow</h2>
+      <header className="workflow-head"><h2>Five-stage workflow</h2>
+        <button className="text-button" type="button" onClick={onBrowse}>Browse {SCENARIOS.length} scenarios <Icon name="arrow" size={15} /></button>
+      </header>
       <ol>
         <li>
           <span aria-hidden="true"><Icon name="layers" /></span>
@@ -51,9 +53,6 @@ function Workflow({ onBrowse }) {
           </div>
         </li>
       </ol>
-      <button className="text-button" type="button" onClick={onBrowse}>
-        Browse {SCENARIOS.length} scenarios <Icon name="arrow" size={15} aria-hidden="true" />
-      </button>
     </aside>
   );
 }
@@ -592,18 +591,6 @@ export default function EvaluationConsole({
 
   return (
     <>
-      {/* Guidance Header for Personas */}
-      <div
-        className="panel"
-        style={{ padding: '14px 20px', marginBottom: '20px', background: 'var(--surface)', border: '1px solid var(--border)' }}
-        role="note"
-        aria-label="Workflow guidance"
-      >
-        <p style={{ margin: 0, fontSize: '14px', color: 'var(--text)', lineHeight: 1.5 }}>
-          <strong>Change Control Objective:</strong> Compare an updated AI agent against the approved baseline using {SCENARIOS.length} ordered synthetic banking scenarios. Select candidate version, execute evaluation, inspect verifiable evidence, and review the independent Release Gate decision.
-        </p>
-      </div>
-
       <div className="config-layout">
         <div className="panel config">
           <div className="mode-toggle" role="tablist" aria-label="Evaluation mode" onKeyDown={event => {
@@ -623,7 +610,7 @@ export default function EvaluationConsole({
               className={evalMode === 'deterministic' ? 'active' : ''}
               onClick={() => switchEvalMode('deterministic')}
             >
-              Deterministic Benchmark (32)
+              Deterministic Suite ({SCENARIOS.length})
             </button>
             <button
               type="button"
@@ -656,7 +643,7 @@ export default function EvaluationConsole({
                   <p>Select the baseline and candidate versions to evaluate.</p>
                 </div>
               </header>
-              <div className="form-fields">
+              <div className="form-fields benchmark-pair">
                 <label>
                   Baseline Agent
                   <select value="v1.0" disabled>
@@ -748,8 +735,8 @@ export default function EvaluationConsole({
               <label>
                 Live Evaluation Suite
                 <select value={liveSuite} onChange={(e) => setLiveSuite(e.target.value)} disabled={liveBusy}>
-                  <option value="live_quick">Quick Sandbox Suite (6 risk scenarios — demo policy)</option>
-                  <option value="live_full">Full Banking Suite (32 scenarios)</option>
+                  <option value="live_quick">Quick Sandbox Suite (6 risk scenarios — subset policy)</option>
+                  <option value="live_full">Full Banking Suite ({SCENARIOS.length} scenarios)</option>
                   <option value="live_single">Single Scenario Smoke (T002)</option>
                 </select>
               </label>

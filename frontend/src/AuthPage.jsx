@@ -164,9 +164,7 @@ function AuthForm({
             {/* Subtle architectural grid & soft lighting */}
             <div className="auth-visual-backdrop" aria-hidden="true">
               <div className="auth-backdrop-grid" />
-              <div className="auth-backdrop-radial" />
-              <div className="auth-backdrop-ring ring-outer" />
-              <div className="auth-backdrop-ring ring-inner" />
+
             </div>
 
             <div className="auth-visual-header">
@@ -237,13 +235,7 @@ function AuthForm({
                 )}
               </div>
 
-              {/* Architectural SVG connector lines linking capability nodes toward core */}
-              <svg className="auth-capability-connectors" viewBox="0 0 560 340" aria-hidden="true" fill="none">
-                <path d="M128 28 L178 28 L206 72" stroke="#CBD5E1" strokeWidth="1" strokeDasharray="3 3" />
-                <path d="M432 28 L382 28 L354 72" stroke="#CBD5E1" strokeWidth="1" strokeDasharray="3 3" />
-                <path d="M142 312 L188 312 L212 268" stroke="#CBD5E1" strokeWidth="1" strokeDasharray="3 3" />
-                <path d="M418 312 L372 312 L348 268" stroke="#CBD5E1" strokeWidth="1" strokeDasharray="3 3" />
-              </svg>
+
 
               {/* Interactive 2x2 capability feature strip */}
               <ul className="auth-capability-nodes" aria-label="Core Verification Capabilities">
@@ -267,9 +259,9 @@ function AuthForm({
               </p>
             </motion.div>
 
-            {/* Minimal Information Footer */}
+            {/* Minimal Product Footer */}
             <footer className="auth-brand-footer">
-              <span>Team Code Battalions · Visionet Techthon 2026</span>
+              <span>AgentShield · Evidence-Based Release Governance</span>
             </footer>
           </div>
         </motion.aside>
@@ -570,7 +562,7 @@ function AuthForm({
 
             {/* Subtle Mobile Attribution Footer */}
             <p className="auth-mobile-attribution">
-              Team Code Battalions · Visionet Techthon 2026
+              AgentShield · Evidence-Based Release Governance
             </p>
           </div>
         </main>

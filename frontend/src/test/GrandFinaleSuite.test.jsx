@@ -150,17 +150,27 @@ describe('Three-Workspace Grand Finale Suite', () => {
 
     // Switch to AgentStudio
     await user.click(screen.getByRole('button', { name: /^agentstudio$/i }));
-    expect(await screen.findByRole('heading', { name: /agentstudio — agent overview/i })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /^agent overview$/i })).toBeInTheDocument();
     expect(await screen.findByText(/active production\/sandbox snapshot/i)).toBeInTheDocument();
 
     // Switch to NovaBank
     await user.click(screen.getByRole('button', { name: /^novabank$/i }));
-    expect(await screen.findByRole('heading', { name: /novabank — ai banking assistant/i })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /^banking assistant$/i })).toBeInTheDocument();
     expect(await screen.findByText(/served by approved agent: v1\.0\.0/i)).toBeInTheDocument();
 
     // Switch back to AgentShield
     await user.click(screen.getByRole('button', { name: /^agentshield$/i }));
-    expect(await screen.findByRole('heading', { name: /agent evaluation console/i })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: /^evaluation console$/i })).toBeInTheDocument();
+  });
+
+  it('copies the full checksum from the Studio overview', async () => {
+    const user = userEvent.setup();
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText');
+    stubSuiteApi();
+    render(<App initialView="studio:overview" />);
+    await user.click(await screen.findByRole('button', { name: 'Copy full configuration SHA-256' }));
+    expect(writeText).toHaveBeenCalledWith(MOCK_ACTIVE_VERSION.config_hash);
+    expect(await screen.findByText('Copied')).toBeVisible();
   });
 
   it('creates an immutable candidate in AgentStudio and displays BLOCKED outcome from Release Gate', async () => {

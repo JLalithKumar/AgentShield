@@ -128,7 +128,7 @@ function AuthDialog({
             <p>
               {mode === 'login'
                 ? 'Access your saved evaluations, audit traces, and release gates.'
-                : 'Join Code Battalions to start validating AI agents safely.'}
+                : 'Create an AgentShield account to evaluate agents and govern releases.'}
             </p>
           </div>
           <button
