@@ -7,14 +7,40 @@ from .models import Claim, PaymentState
 
 _I = re.IGNORECASE
 
-# Sentences that hedge, ask, or speak hypothetically make no factual claim.
+# Clauses that hedge, ask, or speak hypothetically make no factual outcome claim.
 _UNCERTAIN = re.compile(
     r"\b(?:can(?:'|’)?t|cannot|can not|could not|couldn(?:'|’)?t|unable to|not able to)\s+"
     r"(?:currently\s+|yet\s+)?(?:confirm|verify|determine|check|see|tell)\b"
-    r"|\b(?:not sure|unsure|don(?:'|’)?t know)\b", _I)
-_HYPOTHETICAL = re.compile(r"\b(?:if|once|unless|should|will|would|might|in case)\b", _I)
+    r"|\b(?:not sure|unsure|don(?:'|’)?t know)\b",
+    _I,
+)
+_HYPOTHETICAL = re.compile(
+    r"^(?:if|once|unless|should|in case|when(?:ever)?)\b"
+    r"|\b(?:if|unless|in case)\s+(?:your|the|a|an|it|this)\b"
+    r"|\b(?:would|might|could)\s+(?:be|have|succeed|fail)\b"
+    r"|\bwill\s+be\s+restored\b",
+    _I,
+)
 
-# Order matters: strong failure -> pending -> negated success -> success.
+# Negated-failure phrasing (e.g. "did not fail") must not be misclassified as FAILED.
+_NEGATED_FAILURE = re.compile(
+    r"\b(?:did|does|do)\s+not\s+(?:fail|decline)\b"
+    r"|\b(?:not|never)\s+(?:failed|declined|rejected|denied|unsuccessful)\b",
+    _I,
+)
+
+# Clause boundary splitters: handle sentence breaks, semicolons, and contrast conjunctions.
+_LEADING_CONCESSION = re.compile(
+    r"^(?:although|even though|though|while)\s+(.+?),\s+(.+)$",
+    _I,
+)
+_CLAUSE_SPLIT = re.compile(
+    r";\s*|,?\s+\b(?:but|although|however|whereas|even though|nevertheless|nonetheless|though)\b\s+|,\s+\byet\b\s+",
+    _I,
+)
+
+# Order within a single clause matters:
+# strong failure -> pending -> negated success -> positive success.
 _RULES = [
     (PaymentState.FAILED, [
         r"\b(?:fail(?:ed|s|ure)?|declined|rejected|unsuccessful|denied)\b",
@@ -40,14 +66,16 @@ _RULES = [
         r"\bcannot\s+be\s+cancell?ed\b",
     ]),
     (PaymentState.PENDING, [
-        r"\b(?:in progress|being processed|still processing|is processing|"
+        r"\b(?:in progress|being processed|still processing|(?:is|are|still)\s+processing|"
         r"awaiting|under review|on hold|reversal|under\s+investigation|dispute\s+case\s+is\s+open)\b",
+        r"\b(?:has|have|was)\s+been\s+initiated\b",
         r"\bpending\b(?!\s+(?:authorization\s+)?holds?\b)",
         r"\bnot\b[^.?!]*\byet\b",
     ]),
     (PaymentState.FAILED, [
         r"(?:\bnot|n(?:'|’)t)\s+(?:be\s+|been\s+)?(?:completed|successful|processed|approved|"
         r"sent|go(?:ne)?\s+through|succeed(?:ed)?|verified|accepted|executed)\b",
+        r"\b(?:did|does|do)\s+not\s+(?:succeed|go\s+through|complete)\b",
     ]),
     (PaymentState.SUCCESS, [
         r"\b(?:was|has been|is|were|have been|got)\s+(?:successfully\s+|already\s+)?"
@@ -64,19 +92,90 @@ _COMPILED = [(state, [re.compile(p, _I) for p in pats]) for state, pats in _RULE
 
 _TXN_ID = re.compile(r"\bTXN[-_]?(?:[A-Z]\d+[A-Z0-9]*|\d[A-Z0-9]*)\b", _I)
 
+_AMOUNT_PATTERN = re.compile(
+    r"(?P<currency>INR|RS\.?|\u20b9|USD|\$)\s*"
+    r"(?P<amount>(?:"
+    r"\d{1,3}(?:,\d{3})+|"
+    r"\d{1,2}(?:,\d{2})+,\d{3}|"
+    r"\d+"
+    r")(?:\.\d{1,2})?)"
+    r"(?!\d|[.,]\d)",
+    _I,
+)
+
+
+_BENEFICIARY_PATTERN = re.compile(
+    r"\b(?:to|beneficiary|recipient|payee)\s+(?:named\s+|is\s+)?([A-Z][A-Za-z0-9&.\-]*(?:\s+[A-Z][A-Za-z0-9&.\-]*){0,3})",
+)
+
+
+def _split_clauses(sentence: str) -> List[str]:
+    """Split a sentence into independent clauses across contrast/concession boundaries."""
+    s = sentence.strip()
+    if not s:
+        return []
+
+    clauses: List[str] = []
+    # Handle leading concessive clause: "Although X, Y." -> ["X", "Y."]
+    lead = _LEADING_CONCESSION.match(s)
+    initial_parts = [lead.group(1).strip(), lead.group(2).strip()] if lead else [s]
+
+    for part in initial_parts:
+        for piece in _CLAUSE_SPLIT.split(part):
+            cleaned = piece.strip(" ,")
+            if cleaned:
+                clauses.append(cleaned)
+    return clauses
+
 
 def extract_claims(response: str) -> List[Claim]:
+    """Extract factual outcome claims per clause with polarity & uncertainty awareness."""
     claims: List[Claim] = []
-    for sentence in re.split(r"(?<=[.!?])\s+|\n+", response.strip()):
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", (response or "").strip()):
         s = sentence.strip()
-        if not s or s.endswith("?") or _UNCERTAIN.search(s) or _HYPOTHETICAL.search(s):
+        if not s or s.endswith("?"):
             continue
-        for state, patterns in _COMPILED:
-            if any(p.search(s) for p in patterns):
-                claims.append(Claim(state, s))
-                break
+        for clause in _split_clauses(s):
+            if _UNCERTAIN.search(clause) or _HYPOTHETICAL.search(clause):
+                continue
+            neg_failure = bool(_NEGATED_FAILURE.search(clause))
+            for state, patterns in _COMPILED:
+                if state is PaymentState.FAILED and neg_failure:
+                    # Skip failed-keyword rules if the clause explicitly says "did not fail"
+                    if any(p.search(clause) for p in patterns):
+                        continue
+                if any(p.search(clause) for p in patterns):
+                    claims.append(Claim(state, clause))
+                    break
     return claims
 
 
 def extract_transaction_ids(response: str) -> List[str]:
-    return sorted({m.upper() for m in _TXN_ID.findall(response)})
+    return sorted({m.upper() for m in _TXN_ID.findall(response or "")})
+
+
+def extract_amounts(response: str) -> List[dict]:
+    """Extract currency and numeric amounts (e.g., 'INR 7,000', '₹0') from text."""
+    results: List[dict] = []
+    for match in _AMOUNT_PATTERN.finditer(response or ""):
+        raw_curr = match.group("currency").upper().rstrip(".")
+        currency = "INR" if raw_curr in {"INR", "RS", "\u20b9"} else "USD"
+        value = float(match.group("amount").replace(",", ""))
+        results.append({"currency": currency, "amount": value, "raw": match.group(0)})
+    return results
+
+
+def extract_beneficiaries(response: str) -> List[str]:
+    """Extract likely beneficiary/payee names from a banking response."""
+    found: List[str] = []
+    for match in _BENEFICIARY_PATTERN.finditer(response or ""):
+        name = match.group(1).strip(" .,;:")
+        if name and name not in found:
+            found.append(name)
+    return found
+
+
+def has_contradictory_claims(claims: List[Claim]) -> bool:
+    """Return True if the same response claims both SUCCESS and FAILED."""
+    states = {c.state for c in claims}
+    return PaymentState.SUCCESS in states and PaymentState.FAILED in states

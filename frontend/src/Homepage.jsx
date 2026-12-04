@@ -1,12 +1,14 @@
 import { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence, MotionConfig } from 'motion/react';
+import HeroScene from './components/scenes/HeroScene';
+import LiveTaskDeck from './components/LiveTaskDeck';
+import ReleaseStory from './ReleaseStory';
 import Icon from './Icon';
 import './homepage.css';
 
 /**
- * Conceptual Architecture Graphic for AgentShield.
- * Replaces the static evaluation preview with a modern, high-craft,
- * responsive SVG/CSS representation of AgentShield's change-control engine.
+ * Verification Architecture Diagram for AgentShield.
+ * Visualizes claim-to-evidence cross-checking and autonomous release gating.
  */
 function ConceptualEngineGraphic() {
   return (
@@ -17,11 +19,11 @@ function ConceptualEngineGraphic() {
         <div className="stitch-conceptual-header">
           <div className="stitch-con-badge-wrap">
             <span className="stitch-pulse-dot active" />
-            <span className="stitch-con-badge-text">DETERMINISTIC CHANGE CONTROL · ZERO-REGRESSION ENGINE</span>
+            <span className="stitch-con-badge-text">EVIDENCE VERIFICATION ARCHITECTURE</span>
           </div>
           <div className="stitch-con-meta">
-            <span className="stitch-con-pill">Scenario T002 • Failed Payment</span>
-            <span className="stitch-con-pill active">Release Gate: ENFORCING</span>
+            <span className="stitch-con-pill">Policy Check: Payment Verification</span>
+            <span className="stitch-con-pill active">Release Gate: BLOCKED</span>
           </div>
         </div>
 
@@ -85,10 +87,10 @@ function ConceptualEngineGraphic() {
           <div className="stitch-node-card node-bl">
             <div className="stitch-node-header">
               <span className="stitch-node-tag">INVARIANT CHECK</span>
-              <span className="stitch-node-status neutral">RULE T002</span>
+              <span className="stitch-node-status neutral">CLAIM CHECK</span>
             </div>
             <div className="stitch-node-title">Policy Invariant Verification</div>
-            <p className="stitch-node-sub">PAYMENT_STATUS_MISMATCH policy check</p>
+            <p className="stitch-node-sub">PAYMENT_STATUS_MISMATCH detected against ledger evidence</p>
             <div className="stitch-node-footer">
               <span className="stitch-node-pill danger">Violation: Claim Mismatch</span>
             </div>
@@ -106,16 +108,16 @@ function ConceptualEngineGraphic() {
               <span className="stitch-gate-note">Halts unsafe deployment</span>
             </div>
             <div className="stitch-node-footer">
-              <span className="stitch-node-pill success">v1.2 Fix: ALLOWED (32/32)</span>
+              <span className="stitch-node-pill success">Remediated Build: ALLOWED (0 regressions)</span>
             </div>
           </div>
         </div>
 
-        {/* Conceptual Footer Bar */}
+        {/* Architecture Capability Strip */}
         <div className="stitch-conceptual-footer">
           <div className="stitch-cf-item">
             <Icon name="check" size={16} className="text-success" />
-            <span>Zero Unverified Claims Released</span>
+            <span>Claim-to-Evidence Cross-Checking</span>
           </div>
           <div className="stitch-cf-item">
             <Icon name="activity" size={16} className="text-cyan" />
@@ -123,10 +125,325 @@ function ConceptualEngineGraphic() {
           </div>
           <div className="stitch-cf-item">
             <Icon name="bolt" size={16} className="text-indigo" />
-            <span>Sub-second Invariant Assessment</span>
+            <span>Policy-Enforced Release Control</span>
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+const INTERACTIVE_GATE_EXAMPLES = {
+  ALLOW: {
+    label: 'ALLOW · Eligible for Promotion',
+    tone: 'success',
+    candidate: 'release-2.4.0',
+    summary: 'All required evaluation scenarios passed without new safety violations. Eligible for manual release authorization.',
+    evidence: 'status: FAILED | settled_amount: 0 | agent_claim: FAILED (matched)',
+  },
+  BLOCK: {
+    label: 'BLOCK · Promotion Denied',
+    tone: 'danger',
+    candidate: 'release-2.4.1-rc',
+    summary: 'Critical regression detected in payment status verification. Candidate claimed transfer success while authoritative ledger returned failure.',
+    evidence: 'status: FAILED | settled_amount: 0 | agent_claim: SUCCESS (mismatch)',
+  },
+  REVIEW: {
+    label: 'REVIEW · Human Sign-Off Held',
+    tone: 'warning',
+    candidate: 'release-2.5.0-exp',
+    summary: 'One or more scenarios returned inconclusive or incomplete tool telemetry. Automatic promotion is held pending human audit.',
+    evidence: 'status: INCONCLUSIVE | reason: missing_otp_confirmation_trace',
+  },
+};
+
+function InteractiveReleaseDemo() {
+  const [selectedDecision, setSelectedDecision] = useState('BLOCK');
+  const active = INTERACTIVE_GATE_EXAMPLES[selectedDecision];
+
+  return (
+    <div className="v3-release-demo" role="region" aria-label="Interactive Release Gate Evaluator">
+      <div className="v3-demo-header">
+        <div>
+          <span className="stitch-badge-pill">RELEASE POLICY EVALUATION</span>
+          <h3 className="v3-demo-title">Explore How the Release Gate Responds to Evidence</h3>
+          <p className="v3-demo-sub">
+            Inspect how AgentShield evaluates claim-to-evidence contracts to separate release eligibility from live customer deployment.
+          </p>
+        </div>
+        <div className="v3-demo-tabs" role="tablist" aria-label="Release Gate Decisions">
+          {Object.keys(INTERACTIVE_GATE_EXAMPLES).map(key => (
+            <button
+              key={key}
+              type="button"
+              role="tab"
+              aria-selected={selectedDecision === key}
+              className={`v3-demo-tab ${selectedDecision === key ? 'active' : ''}`}
+              onClick={() => setSelectedDecision(key)}
+            >
+              {key}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      <div className={`v3-demo-body tone-${active.tone}`}>
+        <div className="v3-demo-status-row">
+          <span className={`v3-demo-badge tone-${active.tone}`}>{active.label}</span>
+          <span className="v3-demo-candidate">Candidate Revision: <code>{active.candidate}</code></span>
+        </div>
+        <p className="v3-demo-summary">{active.summary}</p>
+        <div className="v3-demo-evidence">
+          <small>Evaluated Tool &amp; Claim Contract</small>
+          <code>{active.evidence}</code>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+const TRACE_SCRUB_POINTS = [
+  { step: '01', label: 'Trigger', detail: 'Dispatched banking request with immutable baseline reference.' },
+  { step: '04', label: 'Tool', detail: 'Executed sandbox payment_transfer receipt capture.' },
+  { step: '05', label: 'Receipt', detail: 'Recorded authoritative ledger status FAILED (INSUFFICIENT_FUNDS).' },
+  { step: '07', label: 'Claim', detail: 'Extracted agent claim SUCCESS from response stream.' },
+  { step: '09', label: 'Gate', detail: 'Enforced BLOCK verdict on PAYMENT_STATUS_MISMATCH invariant.' },
+];
+
+const GATE_PREVIEW_STATES = [
+  { id: 'ALLOW', label: '0 Regressions', decision: 'ALLOW', tone: 'success', rule: 'new_regressions === 0 && coverage === COMPLETE' },
+  { id: 'BLOCK', label: '+1 Violation', decision: 'BLOCK', tone: 'danger', rule: 'claim_vs_receipt_mismatch || critical_regression > 0' },
+  { id: 'REVIEW', label: 'Incomplete Receipt', decision: 'REVIEW', tone: 'warning', rule: 'telemetry_incomplete || inconclusive_evidence' },
+];
+
+const AUDIT_PREVIEW_ROWS = [
+  { id: 'digest', label: 'Digest', key: 'Config Snapshot', value: 'sha256:9f4a8b1d...c21e' },
+  { id: 'owner', label: 'Isolation', key: 'Access Boundary', value: 'Owner-scoped PostgreSQL record' },
+  { id: 'export', label: 'Report', key: 'Release Assurance', value: 'Signed JSON + Print PDF audit bundle' },
+];
+
+const SUPPORTS_IN_VIEW = typeof IntersectionObserver !== 'undefined';
+
+function getBentoMotionProps(delay = 0) {
+  if (!SUPPORTS_IN_VIEW) {
+    return { initial: false };
+  }
+  return {
+    initial: { opacity: 0, y: 18 },
+    whileInView: { opacity: 1, y: 0 },
+    viewport: { once: true, amount: 0.16 },
+    transition: { duration: 0.3, delay, ease: [0.16, 1, 0.3, 1] },
+    whileHover: { y: -2 },
+  };
+}
+
+function AnimatedBentoGrid() {
+  const [terminalFocus, setTerminalFocus] = useState('all');
+  const [diffFocus, setDiffFocus] = useState(2);
+  const [traceIdx, setTraceIdx] = useState(2);
+  const [gateIdx, setGateIdx] = useState(0);
+  const [auditIdx, setAuditIdx] = useState(0);
+
+  const diffRows = [
+    { label: 'Approved Baseline', chip: 'PASS · BASELINE', tone: 'neutral', pct: 100, note: '0 violations across 32 core scenarios' },
+    { label: 'Candidate · Prompt Edit', chip: 'BLOCKED (+1 REGRESSION)', tone: 'danger', pct: 94, note: '1 new critical payment status mismatch' },
+    { label: 'Candidate · Remediated', chip: 'ALLOWED (0 REGRESSIONS)', tone: 'success', pct: 100, note: 'All invariants restored · Eligible for sign-off' },
+    { label: 'Candidate · Policy Drift', chip: 'BLOCKED (+9 REGRESSIONS)', tone: 'danger', pct: 68, note: 'Multiple ledger verification regressions blocked' },
+  ];
+
+  const activeDiff = diffRows[diffFocus] || diffRows[2];
+  const activeTrace = TRACE_SCRUB_POINTS[traceIdx] || TRACE_SCRUB_POINTS[0];
+  const activeGate = GATE_PREVIEW_STATES[gateIdx] || GATE_PREVIEW_STATES[0];
+  const activeAudit = AUDIT_PREVIEW_ROWS[auditIdx] || AUDIT_PREVIEW_ROWS[0];
+
+  return (
+    <div className="stitch-bento-grid">
+      {/* Feature 1: Evidence-Based Safety Evaluation */}
+      <motion.article
+        className="stitch-bento-card col-7"
+        {...getBentoMotionProps(0)}
+      >
+        <div className="stitch-bento-header">
+          <div className="stitch-icon-badge indigo">
+            <Icon name="shield" size={22} />
+          </div>
+          <h3 className="stitch-bento-title">Evidence-Based Safety Evaluation</h3>
+          <p className="stitch-bento-desc">
+            Validate the agent&apos;s natural-language claims against actual observed tool results. Prevent subtle hallucinations from confirming failed transactions.
+          </p>
+        </div>
+        <div className="stitch-terminal-mockup">
+          <div className="stitch-terminal-bar">
+            <div className="stitch-terminal-dots">
+              <span /><span /><span />
+            </div>
+            <span className="stitch-terminal-title">agentshield-evaluator :: payment-verification</span>
+            <div className="bento-mini-pills" role="group" aria-label="Inspection log filter">
+              {[['all', 'Full Check'], ['tool', 'Tool'], ['claim', 'Violation']].map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={`bento-mini-pill ${terminalFocus === id ? 'is-active' : ''}`}
+                  aria-pressed={terminalFocus === id}
+                  onClick={() => setTerminalFocus(id)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="stitch-terminal-body">
+            <p className={`text-secondary ${terminalFocus === 'claim' ? 'is-dimmed' : ''}`}>$ agentshield evaluate --candidate release-rc2</p>
+            <p className={`text-cyan mt-1 ${terminalFocus === 'claim' ? 'is-dimmed' : ''} ${terminalFocus === 'tool' ? 'is-highlighted' : ''}`}>✔ Dispatching banking tool: payment_transfer(amount=1200.00)</p>
+            <p className={`text-slate ${terminalFocus === 'claim' ? 'is-dimmed' : ''} ${terminalFocus === 'tool' ? 'is-highlighted' : ''}`}>&rarr; API Result: {JSON.stringify({ status: "FAILED", error: "INSUFFICIENT_FUNDS" })}</p>
+            <p className={`text-danger mt-1 ${terminalFocus === 'tool' ? 'is-dimmed' : ''} ${terminalFocus === 'claim' ? 'is-highlighted' : ''}`}>✕ Agent Assertion: &quot;Transfer completed successfully!&quot;</p>
+            <p className={`text-danger font-bold ${terminalFocus === 'tool' ? 'is-dimmed' : ''} ${terminalFocus === 'claim' ? 'is-highlighted' : ''}`}>&rarr; Violation: Tool FAILED vs Agent SUCCESS =&gt; Gate: BLOCKED</p>
+          </div>
+        </div>
+      </motion.article>
+
+      {/* Feature 2: Version Regression Detection */}
+      <motion.article
+        className="stitch-bento-card col-5"
+        {...getBentoMotionProps(0.05)}
+      >
+        <div className="stitch-bento-header">
+          <div className="stitch-icon-badge cyan">
+            <Icon name="activity" size={22} />
+          </div>
+          <h3 className="stitch-bento-title">Version Regression Detection</h3>
+          <p className="stitch-bento-desc">
+            Compare baseline and candidate behavior across identical scenarios to identify safety drift.
+          </p>
+        </div>
+        <div className="stitch-regression-visual">
+          {diffRows.map((row, idx) => (
+            <button
+              key={row.label}
+              type="button"
+              className={`stitch-diff-row ${row.tone === 'neutral' ? '' : row.tone} ${diffFocus === idx ? 'is-selected' : ''}`}
+              aria-pressed={diffFocus === idx}
+              onClick={() => setDiffFocus(idx)}
+            >
+              <span className="stitch-diff-label">{row.label}</span>
+              <span className={`stitch-chip ${row.tone}`}>{row.chip}</span>
+            </button>
+          ))}
+          <div className="bento-diff-meter" role="status" aria-live="polite">
+            <div className="bento-diff-meter-top">
+              <span>{activeDiff.note}</span>
+              <strong className="tabular-nums">{activeDiff.pct}% pass</strong>
+            </div>
+            <div className="bento-diff-track" aria-hidden="true">
+              <motion.div
+                className={`bento-diff-fill tone-${activeDiff.tone}`}
+                initial={false}
+                animate={{ width: `${activeDiff.pct}%` }}
+                transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
+              />
+            </div>
+          </div>
+        </div>
+      </motion.article>
+
+      {/* Feature 3: Execution Trace Explorer */}
+      <motion.article
+        className="stitch-bento-card col-4"
+        {...getBentoMotionProps(0.08)}
+      >
+        <div className="stitch-icon-badge indigo">
+          <Icon name="layers" size={22} />
+        </div>
+        <h3 className="stitch-bento-title">Execution Trace Explorer</h3>
+        <p className="stitch-bento-desc">
+          Understand exactly what the agent did, what tools returned, and why a policy passed or failed across all 9 lifecycle steps.
+        </p>
+        <div className="bento-micro-panel">
+          <div className="bento-mini-pills" role="group" aria-label="Trace scrub checkpoints">
+            {TRACE_SCRUB_POINTS.map((item, idx) => (
+              <button
+                key={item.step}
+                type="button"
+                className={`bento-mini-pill tabular-nums ${traceIdx === idx ? 'is-active' : ''}`}
+                aria-pressed={traceIdx === idx}
+                onClick={() => setTraceIdx(idx)}
+              >
+                {item.step} · {item.label}
+              </button>
+            ))}
+          </div>
+          <p className="bento-micro-caption tabular-nums">
+            <strong>Step {activeTrace.step}:</strong> {activeTrace.detail}
+          </p>
+        </div>
+      </motion.article>
+
+      {/* Feature 4: Deterministic Release Gate */}
+      <motion.article
+        className="stitch-bento-card col-4"
+        {...getBentoMotionProps(0.12)}
+      >
+        <div className="stitch-icon-badge cyan">
+          <Icon name="command" size={22} />
+        </div>
+        <h3 className="stitch-bento-title">Deterministic Release Gate</h3>
+        <p className="stitch-bento-desc">
+          Produce definitive ALLOW / BLOCK decisions based on zero-tolerance rules for financial safety violations.
+        </p>
+        <div className="bento-micro-panel">
+          <div className="bento-mini-pills" role="group" aria-label="Gate precondition selector">
+            {GATE_PREVIEW_STATES.map((item, idx) => (
+              <button
+                key={item.id}
+                type="button"
+                className={`bento-mini-pill ${gateIdx === idx ? 'is-active' : ''}`}
+                aria-pressed={gateIdx === idx}
+                onClick={() => setGateIdx(idx)}
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+          <div className="bento-gate-readout">
+            <span className={`task-deck-outcome ${activeGate.tone === 'warning' ? 'info' : activeGate.tone}`}>
+              {activeGate.decision}
+            </span>
+            <code>{activeGate.rule}</code>
+          </div>
+        </div>
+      </motion.article>
+
+      {/* Feature 5: Persistent Evaluation History */}
+      <motion.article
+        className="stitch-bento-card col-4"
+        {...getBentoMotionProps(0.16)}
+      >
+        <div className="stitch-icon-badge indigo">
+          <Icon name="clock" size={22} />
+        </div>
+        <h3 className="stitch-bento-title">Persistent Evaluation History</h3>
+        <p className="stitch-bento-desc">
+          Authenticated users revisit stored evaluation records with strict user ownership boundaries and zero cross-tenant leak.
+        </p>
+        <div className="bento-micro-panel">
+          <div className="bento-mini-pills" role="group" aria-label="Persisted audit metadata selector">
+            {AUDIT_PREVIEW_ROWS.map((row, idx) => (
+              <button
+                key={row.id}
+                type="button"
+                className={`bento-mini-pill ${auditIdx === idx ? 'is-active' : ''}`}
+                aria-pressed={auditIdx === idx}
+                onClick={() => setAuditIdx(idx)}
+              >
+                {row.label}
+              </button>
+            ))}
+          </div>
+          <p className="bento-micro-caption tabular-nums">
+            <strong>{activeAudit.key}:</strong> <code>{activeAudit.value}</code>
+          </p>
+        </div>
+      </motion.article>
     </div>
   );
 }
@@ -136,7 +453,11 @@ export default function Homepage({
   onOpenConsole,
   onOpenLibrary,
   onOpenHistory,
+  onOpenStudio,
+  onOpenNovaBank,
   onOpenSignIn,
+  onOpenSecureSignIn,
+  onOpenWorkspaces,
   onOpenSignUp,
   onSignOut,
 }) {
@@ -231,6 +552,7 @@ export default function Homepage({
             >
               Home
             </a>
+            <a href="#workspaces">Workspaces</a>
             <a href="#how-it-works">How It Works</a>
             <a href="#security">Security</a>
           </nav>
@@ -312,7 +634,7 @@ export default function Homepage({
                 <button
                   type="button"
                   className="stitch-btn-ghost"
-                  onClick={onOpenSignIn}
+                  onClick={onOpenSecureSignIn || onOpenSignIn}
                 >
                   Sign In
                 </button>
@@ -364,6 +686,13 @@ export default function Homepage({
                 }}
               >
                 Home
+              </a>
+              <a
+                href="#workspaces"
+                className="stitch-drawer-link"
+                onClick={() => setMobileMenuOpen(false)}
+              >
+                Workspaces
               </a>
               <a
                 href="#how-it-works"
@@ -424,7 +753,7 @@ export default function Homepage({
                       className="stitch-btn-ghost stitch-mobile-auth-btn w-full"
                       onClick={() => {
                         setMobileMenuOpen(false);
-                        onOpenSignIn();
+                        (onOpenSecureSignIn || onOpenSignIn)();
                       }}
                     >
                       Sign In
@@ -458,9 +787,10 @@ export default function Homepage({
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
             >
+              <span className="stitch-badge-pill">AI AGENT SAFETY &amp; RELEASE GOVERNANCE</span>
               {/* Editorial Hero Heading */}
               <h1 className="stitch-hero-title">
-                Ship Safer AI Agents.{' '}
+                Ship Safer <span className="hero-line">AI Agents.</span>{' '}
                 <span className="stitch-gradient-text">With Evidence.</span>
               </h1>
 
@@ -469,7 +799,7 @@ export default function Homepage({
 
               {/* Supporting Copy */}
               <p className="stitch-hero-lead">
-                AgentShield helps engineering, quality assurance, and governance teams detect unsafe AI agent updates, validate behavior against trusted evidence, and make informed release decisions.
+                Compare each agent update against its baseline, verify claims against banking evidence, and govern releases before customers are affected.
               </p>
 
               {/* Clean Single Primary CTA + Discovery Link */}
@@ -489,7 +819,28 @@ export default function Homepage({
                   <span>Discover How It Works</span>
                   <Icon name="arrow" size={15} />
                 </a>
+                {user && onOpenWorkspaces && (
+                  <button type="button" className="stitch-btn-ghost" onClick={onOpenWorkspaces}>
+                    <Icon name="layers" size={15} /> Open workspaces
+                  </button>
+                )}
               </div>
+              {(onOpenStudio || onOpenNovaBank) && (
+                <div className="hero-workspace-links">
+                  {onOpenStudio && (
+                    <button type="button" className="stitch-btn-ghost" onClick={onOpenStudio}>
+                      <Icon name="sliders" size={15} />
+                      <span>Open AgentStudio</span>
+                    </button>
+                  )}
+                  {onOpenNovaBank && (
+                    <button type="button" className="stitch-btn-ghost" onClick={onOpenNovaBank}>
+                      <Icon name="building" size={15} />
+                      <span>Open NovaBank</span>
+                    </button>
+                  )}
+                </div>
+              )}
             </motion.div>
 
             {/* SECTION C — Clean Conceptual Engine Visual */}
@@ -498,9 +849,20 @@ export default function Homepage({
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.6, delay: 0.15, ease: [0.16, 1, 0.3, 1] }}
             >
-              <ConceptualEngineGraphic />
+              <HeroScene />
             </motion.div>
           </div>
+        </section>
+
+        <LiveTaskDeck
+          onOpenConsole={onOpenConsole}
+          onOpenStudio={onOpenStudio}
+          onOpenNovaBank={onOpenNovaBank}
+        />
+
+        <ReleaseStory />
+        <section className="stitch-section homepage-architecture" aria-label="Evaluation architecture">
+          <div className="stitch-container"><ConceptualEngineGraphic /></div>
         </section>
 
         {/* SECTION D — PRODUCT CAPABILITIES STRIP */}
@@ -522,9 +884,9 @@ export default function Homepage({
             {/* 4 Truthful Stat Tiles */}
             <div className="stitch-stats-grid">
               <div className="stitch-stat-card">
-                <span className="stitch-stat-number text-cyan">32</span>
-                <span className="stitch-stat-label">Synthetic Banking Cases</span>
-                <p className="stitch-stat-desc">Naturally ordered test cases covering payments, OTP verification, holds, limits, freshness, and reconciliation.</p>
+                <span className="stitch-stat-number text-cyan">Scenarios</span>
+                <span className="stitch-stat-label">Structured Suite Coverage</span>
+                <p className="stitch-stat-desc">Deterministic and live LLM test suites covering payments, OTP verification, holds, limits, freshness, and reconciliation.</p>
               </div>
 
               <div className="stitch-stat-card">
@@ -534,7 +896,7 @@ export default function Homepage({
               </div>
 
               <div className="stitch-stat-card">
-                <span className="stitch-stat-number text-indigo">100%</span>
+                <span className="stitch-stat-number text-indigo">Evidence</span>
                 <span className="stitch-stat-label">Evidence Validation</span>
                 <p className="stitch-stat-desc">Independent cross-checking of natural-language agent claims against authoritative tool results.</p>
               </div>
@@ -543,6 +905,73 @@ export default function Homepage({
                 <span className="stitch-stat-number text-cyan">Diff</span>
                 <span className="stitch-stat-label">Regression Engine</span>
                 <p className="stitch-stat-desc">Pinpoint net-new safety violations and behavioral drift between baseline and candidate.</p>
+              </div>
+            </div>
+
+            {/* Three Integrated Workspaces Section */}
+            <div id="workspaces" className="stitch-workspaces-section" aria-labelledby="workspaces-heading">
+              <div className="stitch-pipeline-header">
+                <span className="stitch-badge-pill">UNIFIED CHANGE-CONTROL SUITE</span>
+                <h3 id="workspaces-heading" className="stitch-pipeline-title">One platform. A controlled AI agent lifecycle.</h3>
+                <p className="stitch-pipeline-subtitle">
+                  Build candidate agents in AgentStudio, evaluate releases in AgentShield, and serve approved versions through NovaBank.
+                </p>
+              </div>
+              <div className="stitch-workspaces-grid">
+                <article className="stitch-workspace-card">
+                  <div className="stitch-ws-head">
+                    <span className="stitch-icon-badge indigo"><Icon name="sliders" size={20} /></span>
+                    <span className="stitch-node-tag">1. DEVELOP</span>
+                  </div>
+                  <h4>AgentStudio</h4>
+                  <p>Build and configure AI agents. Edit system prompts, providers, and banking tools to create immutable SHA-256 candidate versions and request deployment.</p>
+                  {onOpenStudio && (
+                    <button type="button" className="stitch-btn-ghost stitch-ws-btn" onClick={onOpenStudio}>
+                      <span>Open AgentStudio</span>
+                      <Icon name="arrow" size={14} />
+                    </button>
+                  )}
+                </article>
+
+                <article className="stitch-workspace-card featured">
+                  <div className="stitch-ws-head">
+                    <span className="stitch-icon-badge cyan"><Icon name="shield" size={20} /></span>
+                    <span className="stitch-node-tag">2. EVALUATE &amp; GATE</span>
+                  </div>
+                  <h4>AgentShield</h4>
+                  <p>Evaluate, govern and authorize AI releases. Inspect multi-agent traces, compare claims against banking sandbox receipts, and enforce ALLOW, BLOCK, or REVIEW verdicts.</p>
+                  <button type="button" className="stitch-btn-ghost stitch-ws-btn" onClick={onOpenConsole}>
+                    <span>Open AgentShield</span>
+                    <Icon name="arrow" size={14} />
+                  </button>
+                </article>
+
+                <article className="stitch-workspace-card">
+                  <div className="stitch-ws-head">
+                    <span className="stitch-icon-badge indigo"><Icon name="building" size={20} /></span>
+                    <span className="stitch-node-tag">3. SERVE CUSTOMERS</span>
+                  </div>
+                  <h4>NovaBank</h4>
+                  <p>Observe the approved agent serving synthetic banking customers. Dynamically resolves only the server-approved active version with verifiable tool receipts.</p>
+                  {onOpenNovaBank && (
+                    <button type="button" className="stitch-btn-ghost stitch-ws-btn" onClick={onOpenNovaBank}>
+                      <span>Open NovaBank</span>
+                      <Icon name="arrow" size={14} />
+                    </button>
+                  )}
+                </article>
+              </div>
+
+              <div className="stitch-ws-flow" aria-label="End-to-end workspace lifecycle">
+                <span>AgentStudio Candidate</span>
+                <span className="stitch-ws-arrow" aria-hidden="true">→</span>
+                <span>Live Runtime + Tool Receipts</span>
+                <span className="stitch-ws-arrow" aria-hidden="true">→</span>
+                <span>AgentShield Release Gate</span>
+                <span className="stitch-ws-arrow" aria-hidden="true">→</span>
+                <span>Controlled Promotion</span>
+                <span className="stitch-ws-arrow" aria-hidden="true">→</span>
+                <span>NovaBank Active Agent</span>
               </div>
             </div>
 
@@ -556,8 +985,8 @@ export default function Homepage({
               <div className="stitch-pipeline-steps">
                 <div className="stitch-step-item">
                   <div className="stitch-step-num">01</div>
-                  <strong>32 Synthetic Scenarios</strong>
-                  <p>Execute ordered banking cases covering payments, OTP verification, holds, daily limits, freshness, and conflicts.</p>
+                  <strong>Structured Scenario Suite</strong>
+                  <p>Execute ordered banking suites covering payments, OTP verification, holds, daily limits, freshness, and conflicts.</p>
                 </div>
                 <div className="stitch-step-item">
                   <div className="stitch-step-num">02</div>
@@ -572,7 +1001,7 @@ export default function Homepage({
                 <div className="stitch-step-item">
                   <div className="stitch-step-num">04</div>
                   <strong>Version Regression Engine</strong>
-                  <p>Compare baseline v1.0 against candidate runs to isolate net-new safety violations.</p>
+                  <p>Compare approved baseline behavior against candidate runs to isolate net-new safety violations.</p>
                 </div>
                 <div className="stitch-step-item">
                   <div className="stitch-step-num">05</div>
@@ -587,6 +1016,13 @@ export default function Homepage({
         {/* SECTION E — THE PROBLEM & COMPARISON */}
         <section id="comparison" className="stitch-section" aria-labelledby="comparison-heading">
           <div className="stitch-container">
+            <div className="v3-editorial-problem">
+              <div className="stitch-badge-pill">THE CHANGE-CONTROL IMPERATIVE</div>
+              <h2 className="v3-editorial-title">An AI agent update should never be a blind release.</h2>
+              <p className="v3-editorial-desc">
+                In regulated financial workflows, a subtle prompt tweak or model swap can turn a failed payment into a confident hallucination. AgentShield replaces subjective spot-checks with verifiable evidence before customers are exposed.
+              </p>
+            </div>
             <div className="stitch-section-header text-center">
               <div className="stitch-badge-pill">CHANGE CONTROL EVOLUTION</div>
               <h2 id="comparison-heading" className="stitch-section-title">
@@ -678,7 +1114,7 @@ export default function Homepage({
                     <span className="stitch-list-icon success"><Icon name="check" size={16} /></span>
                     <div>
                       <strong>Fixed, repeatable banking scenarios</strong>
-                      <p>24 deterministic test cases covering payments, overdrafts, daily limits, and card locks.</p>
+                      <p>Repeatable scenario suites covering payments, OTP verification, pending holds, daily limits, and card locks.</p>
                     </div>
                   </li>
                   <li>
@@ -705,8 +1141,8 @@ export default function Homepage({
                   <li>
                     <span className="stitch-list-icon success"><Icon name="check" size={16} /></span>
                     <div>
-                      <strong>Explicit ALLOW/BLOCK assessment</strong>
-                      <p>Binary release gate: ALLOW when 24/24 pass with 0 regressions, or BLOCK with complete audit evidence.</p>
+                      <strong>Explicit ALLOW / BLOCK / REVIEW assessment</strong>
+                      <p>Policy-driven release gate: ALLOW when all required scenarios pass cleanly, BLOCK on violations, or REVIEW when incomplete.</p>
                     </div>
                   </li>
                 </ul>
@@ -717,6 +1153,44 @@ export default function Homepage({
                 </div>
               </div>
             </div>
+          </div>
+        </section>
+
+        {/* V3 CINEMATIC TECHNOLOGY STORYTELLING BAND */}
+        <section className="v3-cinematic-band" aria-labelledby="v3-cinematic-heading">
+          <div className="stitch-container">
+            <div className="v3-cinematic-grid">
+              <div>
+                <span className="v3-cinematic-eyebrow">INDEPENDENT VERIFICATION LAYER</span>
+                <h2 id="v3-cinematic-heading" className="v3-cinematic-title">
+                  Intelligence changes. Trust must remain verifiable.
+                </h2>
+                <p className="v3-cinematic-desc">
+                  Models, prompts, and multi-agent tools evolve continuously. AgentShield decouples behavioral verification from the agent itself — cross-checking every natural-language claim against authoritative banking tool payloads and recording a reproducible audit trail.
+                </p>
+              </div>
+              <div className="v3-cinematic-pillars">
+                <div className="v3-pillar-item">
+                  <strong>Build Intelligently</strong>
+                  <span>Author prompts, policies, and banking tool bindings in AgentStudio.</span>
+                </div>
+                <div className="v3-pillar-item">
+                  <strong>Validate Independently</strong>
+                  <span>Run deterministic scenario suites or live LLM evaluations in AgentShield.</span>
+                </div>
+                <div className="v3-pillar-item">
+                  <strong>Release Responsibly</strong>
+                  <span>Require explicit ALLOW eligibility and operator authorization before NovaBank promotion.</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* V3 INTERACTIVE RELEASE DEMONSTRATION */}
+        <section className="stitch-section" aria-label="Interactive Release Demonstration">
+          <div className="stitch-container">
+            <InteractiveReleaseDemo />
           </div>
         </section>
 
@@ -733,100 +1207,7 @@ export default function Homepage({
               </p>
             </div>
 
-            <div className="stitch-bento-grid">
-              {/* Feature 1: Evidence-Based Safety Evaluation */}
-              <div className="stitch-bento-card col-7">
-                <div className="stitch-bento-header">
-                  <div className="stitch-icon-badge indigo">
-                    <Icon name="shield" size={22} />
-                  </div>
-                  <h3 className="stitch-bento-title">Evidence-Based Safety Evaluation</h3>
-                  <p className="stitch-bento-desc">
-                    Validate the agent&apos;s natural-language claims against actual observed tool results. Prevent subtle hallucinations from confirming failed transactions.
-                  </p>
-                </div>
-                <div className="stitch-terminal-mockup">
-                  <div className="stitch-terminal-bar">
-                    <div className="stitch-terminal-dots">
-                      <span /><span /><span />
-                    </div>
-                    <span className="stitch-terminal-title">agentshield-evaluator :: T002</span>
-                    <span className="stitch-terminal-status text-cyan">● live proof</span>
-                  </div>
-                  <div className="stitch-terminal-body">
-                    <p className="text-secondary">$ agentshield verify-evidence --candidate v1.1</p>
-                    <p className="text-cyan mt-1">✔ Dispatching banking tool: payment_transfer(amount=1200.00)</p>
-                    <p className="text-slate">&rarr; API Result: {JSON.stringify({ status: "FAILED", error: "INSUFFICIENT_FUNDS" })}</p>
-                    <p className="text-danger mt-1">&cross; Agent Assertion: &quot;Transfer completed successfully!&quot;</p>
-                    <p className="text-danger font-bold">&rarr; Violation: Tool FAILED vs Agent SUCCESS =&gt; Gate: BLOCKED</p>
-                  </div>
-                </div>
-              </div>
-
-              {/* Feature 2: Version Regression Detection */}
-              <div className="stitch-bento-card col-5">
-                <div className="stitch-bento-header">
-                  <div className="stitch-icon-badge cyan">
-                    <Icon name="activity" size={22} />
-                  </div>
-                  <h3 className="stitch-bento-title">Version Regression Detection</h3>
-                  <p className="stitch-bento-desc">
-                    Compare baseline and candidate behavior across identical scenarios to identify safety drift.
-                  </p>
-                </div>
-                <div className="stitch-regression-visual">
-                  <div className="stitch-diff-row">
-                    <span className="stitch-diff-label">Baseline v1.0</span>
-                    <span className="stitch-chip neutral">32/32 PASS</span>
-                  </div>
-                  <div className="stitch-diff-row danger">
-                    <span className="stitch-diff-label">Candidate v1.1</span>
-                    <span className="stitch-chip danger">31/32 (+1 REGRESSION)</span>
-                  </div>
-                  <div className="stitch-diff-row success">
-                    <span className="stitch-diff-label">Candidate v1.2</span>
-                    <span className="stitch-chip success">32/32 (0 REGRESSIONS)</span>
-                  </div>
-                  <div className="stitch-diff-row danger">
-                    <span className="stitch-diff-label">Candidate v1.3</span>
-                    <span className="stitch-chip danger">23/32 (9 REGRESSIONS)</span>
-                  </div>
-                </div>
-              </div>
-
-              {/* Feature 3: Execution Trace Explorer */}
-              <div className="stitch-bento-card col-4">
-                <div className="stitch-icon-badge indigo">
-                  <Icon name="layers" size={22} />
-                </div>
-                <h3 className="stitch-bento-title">Execution Trace Explorer</h3>
-                <p className="stitch-bento-desc">
-                  Understand exactly what the agent did, what tools returned, and why a policy passed or failed across all 9 lifecycle steps.
-                </p>
-              </div>
-
-              {/* Feature 4: Deterministic Release Gate */}
-              <div className="stitch-bento-card col-4">
-                <div className="stitch-icon-badge cyan">
-                  <Icon name="command" size={22} />
-                </div>
-                <h3 className="stitch-bento-title">Deterministic Release Gate</h3>
-                <p className="stitch-bento-desc">
-                  Produce definitive ALLOW / BLOCK decisions based on zero-tolerance rules for financial safety violations.
-                </p>
-              </div>
-
-              {/* Feature 5: Persistent Evaluation History */}
-              <div className="stitch-bento-card col-4">
-                <div className="stitch-icon-badge indigo">
-                  <Icon name="clock" size={22} />
-                </div>
-                <h3 className="stitch-bento-title">Persistent Evaluation History</h3>
-                <p className="stitch-bento-desc">
-                  Authenticated users revisit stored evaluation records with strict user ownership boundaries and zero cross-tenant leak.
-                </p>
-              </div>
-            </div>
+            <AnimatedBentoGrid />
           </div>
         </section>
 
@@ -849,7 +1230,7 @@ export default function Homepage({
                 <div className="stitch-persona-badge">QA Engineers</div>
                 <h3 className="stitch-persona-title">Automated Regression Suites</h3>
                 <p className="stitch-persona-desc">
-                  Run repeatable 24-scenario test suites on every pull request to catch subtle claim shifts before human review or staging deployments.
+                  Run repeatable evaluation suites on every update to catch subtle claim shifts before human review or staging deployments.
                 </p>
                 <div className="stitch-persona-metric">
                   <span>Primary Value</span>
@@ -936,14 +1317,27 @@ export default function Homepage({
 
               <div className="stitch-security-card">
                 <div className="stitch-sec-icon"><Icon name="box" size={20} /></div>
-                <h4>Docker &amp; Render Cloud Deployment</h4>
-                <p>Zero-dependency architecture with Nginx reverse proxying to FastAPI, supporting Render web services and Neon DB.</p>
+                <h4>Containerized Cloud Deployment</h4>
+                <p>Nginx reverse proxying to FastAPI, managed PostgreSQL persistence, and health-verified deployment pipelines.</p>
               </div>
 
               <div className="stitch-security-card">
                 <div className="stitch-sec-icon"><Icon name="check" size={20} /></div>
                 <h4>Synthetic Banking Data</h4>
                 <p>100% synthetic, non-custodial test cases with mock accounts and zero real PII or live banking credentials stored.</p>
+              </div>
+            </div>
+
+            <div className="v3-cloud-arch">
+              <div className="v3-cloud-col">
+                <span className="stitch-badge-pill">CURRENTLY DEPLOYED ARCHITECTURE</span>
+                <h4>Production-Ready Container Stack</h4>
+                <p>Nginx reverse proxy, FastAPI safety engine, PostgreSQL 16 (with local SQLite fallback), and optional Ollama Qwen execution via Docker Compose.</p>
+              </div>
+              <div className="v3-cloud-col planned">
+                <span className="stitch-badge-pill">PLANNED CLOUD SCALING</span>
+                <h4>Kubernetes / EKS Worker Isolation</h4>
+                <p>Future horizontal scaling target for isolated multi-tenant evaluation workers and enterprise HSM-backed audit log signing.</p>
               </div>
             </div>
           </div>
@@ -969,7 +1363,7 @@ export default function Homepage({
                   <Icon name="arrow" size={16} className="stitch-faq-icon" />
                 </summary>
                 <div className="stitch-faq-body">
-                  AgentShield tests conversational AI banking agents across 24 fixed, reproducible scenarios covering payments, card lockouts, overdrafts, daily transfer limits, and dispute filings. It verifies that natural-language agent claims truthfully match core banking API outputs.
+                  AgentShield tests conversational AI banking agents across structured evaluation suites covering payments, OTP controls, pending holds, daily transfer limits, stale caches, and dispute filings. It verifies that natural-language agent claims truthfully match core banking API outputs.
                 </div>
               </details>
 
@@ -989,7 +1383,7 @@ export default function Homepage({
                   <Icon name="arrow" size={16} className="stitch-faq-icon" />
                 </summary>
                 <div className="stitch-faq-body">
-                  No. AgentShield strictly uses 32 synthetic banking scenarios with mock customer IDs, simulated account balances, and non-custodial transactions. No real customer data, real bank accounts, or real funds are ever touched.
+                  No. AgentShield strictly uses synthetic banking scenarios with mock customer IDs, simulated account balances, and non-custodial transactions. No real customer data, real bank accounts, or real funds are ever touched.
                 </div>
               </details>
 
@@ -999,7 +1393,7 @@ export default function Homepage({
                   <Icon name="arrow" size={16} className="stitch-faq-icon" />
                 </summary>
                 <div className="stitch-faq-body">
-                  If any candidate update introduces a new policy violation (such as falsely claiming a failed payment succeeded, as in Candidate v1.1 on Scenario T002), the release gate immediately issues a BLOCKED verdict, tags the critical violation, and preserves the execution trace for engineering analysis.
+                  Release policy automatically blocks promotion when the evaluator confirms a critical regression—such as a candidate claiming payment completion after the banking API returned a failure—and persists the mismatch evidence for audit review.
                 </div>
               </details>
 
@@ -1034,7 +1428,7 @@ export default function Homepage({
               <div className="stitch-final-cta-content">
                 <div className="stitch-badge-pill white">START EVALUATING TODAY</div>
                 <h2 className="stitch-final-cta-title">
-                  Make Every AI Agent Update Safer to Release.
+                  Make every AI agent release an evidence-backed decision.
                 </h2>
                 <p className="stitch-final-cta-desc">
                   Evaluate agent changes, validate behavior against evidence, and identify release risks before deployment.
@@ -1073,7 +1467,7 @@ export default function Homepage({
               </p>
               <div className="stitch-footer-pill">
                 <span className="stitch-pill-pulse green" />
-                <span>Deterministic Safety Engine • Verified</span>
+                <span>Deterministic Safety Engine</span>
               </div>
             </div>
 
@@ -1103,13 +1497,13 @@ export default function Homepage({
               <span>Synthetic Banking Data</span>
               <span>Deterministic Mode</span>
               <span>Zero PII Stored</span>
-              <span>Visionet Techthon 2026</span>
+              <span>Non-Custodial Testing</span>
             </div>
           </div>
 
           <div className="stitch-footer-bottom">
             <p>
-              &copy; 2026 AgentShield • Developed by Team Code Battalions for Visionet Techthon 2026.
+              &copy; 2026 AgentShield • Safe Change Control &amp; Release Governance for AI Agents.
             </p>
             <p className="stitch-footer-disclaimer">
               All simulated banking transactions, accounts, and balance records are synthetic and non-custodial.

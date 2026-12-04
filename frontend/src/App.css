@@ -645,7 +645,9 @@ select:disabled {
 
 /* Badges & Metric Results */
 .badge {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   max-width: 100%;
   padding: 3px 8px;
   border-radius: 5px;
@@ -653,6 +655,10 @@ select:disabled {
   line-height: 1.5;
   font-weight: 600;
   overflow-wrap: anywhere;
+}
+
+.badge svg {
+  flex-shrink: 0;
 }
 
 .tone-neutral {
@@ -674,7 +680,7 @@ select:disabled {
 }
 
 .tone-success {
-  color: var(--success);
+  color: var(--success-dark);
   background: var(--success-soft);
   border: 1px solid #bbf7d0;
 }

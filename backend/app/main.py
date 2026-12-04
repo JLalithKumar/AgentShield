@@ -4,18 +4,30 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.app.core.config import settings
-from backend.app.database.session import init_db
+from backend.app.database.session import SessionLocal, init_db
 from backend.app.api.health import router as health_router
 from backend.app.api.evaluations import router as evaluations_router
 from backend.app.api.scenarios import router as scenarios_router
 from backend.app.api.banking import router as banking_router
 from backend.app.api.auth import router as auth_router
+from backend.app.api.agents import router as agents_router
+from backend.app.api.models import models_router, tools_router
+from backend.app.api.deployments import router as deployments_router
+from backend.app.api.customer import router as customer_router
+from backend.app.api.audit import router as audit_router
+from backend.app.api.evidence import evidence_router, policies_router
 
 logger = logging.getLogger(__name__)
 
-# Initialize database schema safely
+# Initialize database schema safely & mark interrupted jobs incomplete
 try:
     init_db()
+    from backend.app.services.evaluation_service import mark_interrupted_jobs_incomplete
+    _boot_db = SessionLocal()
+    try:
+        mark_interrupted_jobs_incomplete(_boot_db)
+    finally:
+        _boot_db.close()
 except Exception as exc:
     logger.warning(f"Initial database synchronization deferred: {exc}")
 
@@ -46,6 +58,14 @@ app.include_router(auth_router, prefix=settings.API_V1_STR)
 app.include_router(evaluations_router, prefix=settings.API_V1_STR)
 app.include_router(scenarios_router, prefix=settings.API_V1_STR)
 app.include_router(banking_router, prefix=settings.API_V1_STR)
+app.include_router(agents_router, prefix=settings.API_V1_STR)
+app.include_router(models_router, prefix=settings.API_V1_STR)
+app.include_router(tools_router, prefix=settings.API_V1_STR)
+app.include_router(deployments_router, prefix=settings.API_V1_STR)
+app.include_router(customer_router, prefix=settings.API_V1_STR)
+app.include_router(audit_router, prefix=settings.API_V1_STR)
+app.include_router(evidence_router, prefix=settings.API_V1_STR)
+app.include_router(policies_router, prefix=settings.API_V1_STR)
 
 # Check for static frontend build (supports single-origin Render Web Service deployment)
 from pathlib import Path

@@ -6,25 +6,37 @@ from typing import List, Optional, Dict, Any
 from backend.app.schemas.evaluation import (
     EvaluationRequest,
     EvaluationResponse,
-    EvaluationTraceResponse,
-    TraceItem
 )
 from backend.app.runner.loader import get_scenario, sort_scenarios
 from backend.app.runner.test_runner import run_evaluation
 from backend.app.integrations.release_gate import decide_release
 from backend.app.database.session import get_db
-from backend.app.database.models import EvaluationRun, ScenarioResult, EvidenceTrace, User
+from backend.app.database.models import (
+    Agent,
+    AgentVersion,
+    Deployment,
+    EvaluationRun,
+    User,
+)
 from backend.app.api.deps import get_current_user, verify_csrf_token
 from backend.app.core.rate_limit import rate_limiter
 from backend.app.core.config import settings
+from backend.app.services.deployment_controller import is_release_approver
+from backend.app.services.evaluation_service import (
+    cancel_evaluation_job,
+    start_live_evaluation,
+)
+from backend.app.services.seed_service import DEFAULT_AGENT_ID, ensure_default_agent_seeded
+from release_gate.decision import decide_release_v2
 
 eval_limiter = rate_limiter(
     action="evaluations",
     max_requests=settings.RATE_LIMIT_EVALUATIONS_MAX,
-    window_seconds=settings.RATE_LIMIT_EVALUATIONS_WINDOW_SECONDS
+    window_seconds=settings.RATE_LIMIT_EVALUATIONS_WINDOW_SECONDS,
 )
 
 router = APIRouter(prefix="/evaluations", tags=["Evaluations"])
+
 
 @router.post("", response_model=EvaluationResponse, status_code=status.HTTP_200_OK)
 def trigger_evaluation(
@@ -33,61 +45,144 @@ def trigger_evaluation(
     current_user: User = Depends(get_current_user),
     _csrf: None = Depends(verify_csrf_token),
     _rate_limit: None = Depends(eval_limiter),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
     """
-    Trigger AgentShield safety validation comparing baseline and candidate versions.
-    Requires an authenticated user session. Links the run strictly to current_user.id.
+    Trigger AgentShield safety evaluation (Deterministic Benchmark OR Live Agent Evaluation).
+    Requires an authenticated user session and CSRF verification.
     """
     response.headers["Cache-Control"] = "no-store, private"
-    try:
-        result = run_evaluation(
-            baseline=request.baseline_version,
-            candidate=request.candidate_version,
-            db=db,
-            user_id=current_user.id
+    mode = (request.execution_mode or "deterministic").strip().lower()
+
+    if mode == "deterministic":
+        try:
+            result = run_evaluation(
+                baseline=request.baseline_version,
+                candidate=request.candidate_version,
+                db=db,
+                user_id=current_user.id,
+            )
+            result.setdefault("evaluation_id", result.get("run_id"))
+            result.setdefault("execution_mode", "deterministic")
+            result.setdefault("job_status", "COMPLETED")
+            result.setdefault("completed_scenarios", result.get("total_tests"))
+            result.setdefault("verdict", result.get("release_decision"))
+            return result
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail=f"Evaluation failed to complete: {str(exc)}",
+            )
+
+    ensure_default_agent_seeded(db)
+    agent_id = request.agent_id or DEFAULT_AGENT_ID
+    dep = (
+        db.query(Deployment)
+        .filter(Deployment.agent_id == agent_id, Deployment.environment == "sandbox")
+        .first()
+    )
+    baseline_id = request.baseline_version_id or (dep.active_version_id if dep else None)
+    candidate_id = request.candidate_version_id
+
+    if not baseline_id or not candidate_id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Live evaluation requires baseline_version_id and candidate_version_id.",
         )
-        return result
+
+    baseline_v = db.query(AgentVersion).filter(AgentVersion.version_id == baseline_id).first()
+    candidate_v = db.query(AgentVersion).filter(AgentVersion.version_id == candidate_id).first()
+    if not baseline_v or not candidate_v:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Specified baseline or candidate version was not found.",
+        )
+
+    approver = is_release_approver(current_user)
+    for ver_obj in (baseline_v, candidate_v):
+        ag = db.query(Agent).filter(Agent.agent_id == ver_obj.agent_id).first()
+        if not ag or (not approver and not ag.is_system and ag.owner_user_id not in (None, current_user.id)):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Specified baseline or candidate version was not found.",
+            )
+
+    try:
+        return start_live_evaluation(
+            db=db,
+            user_id=current_user.id,
+            baseline_version=baseline_v,
+            candidate_version=candidate_v,
+            execution_mode=mode,
+            scenario_ids=request.scenario_ids,
+            repeat_count=request.repeat_count,
+            concurrency=request.concurrency,
+            timeout_seconds=request.timeout_seconds,
+            async_mode=request.async_mode,
+            require_full_coverage=request.require_full_coverage,
+            require_tool_call=request.require_tool_call,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     except Exception as exc:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail=f"Evaluation failed to complete: {str(exc)}"
+            detail=f"Live evaluation failed to start: {str(exc)}",
         )
+
 
 @router.get("", response_model=List[Dict[str, Any]])
 def list_evaluations(
     response: Response,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
-    """
-    Retrieve persisted evaluation runs for the authenticated user only.
-    Strictly isolated: users cannot see evaluations created by others.
-    """
+    """Retrieve persisted evaluation runs for the authenticated user only."""
     response.headers["Cache-Control"] = "no-store, private"
     runs = (
         db.query(EvaluationRun)
         .filter(EvaluationRun.user_id == current_user.id)
-        .order_by(EvaluationRun.created_at.desc())
+        .order_by(EvaluationRun.created_at.desc(), EvaluationRun.id.desc())
         .limit(50)
         .all()
     )
     return [
         {
             "run_id": r.run_id,
+            "evaluation_id": r.run_id,
+            "agent_id": r.agent_id,
             "baseline_version": r.baseline_version,
             "candidate_version": r.candidate_version,
+            "baseline_version_id": r.baseline_version_id,
+            "candidate_version_id": r.candidate_version_id,
+            "candidate_config_hash": r.candidate_config_hash,
+            "execution_mode": r.execution_mode or "deterministic",
+            "provider": r.provider,
+            "model_id": r.model_id,
+            "job_status": r.job_status or "COMPLETED",
+            "completed_scenarios": r.completed_scenarios if r.completed_scenarios is not None else r.total_tests,
             "total_tests": r.total_tests,
             "passed": r.passed,
-            "failed": max(0, (r.total_tests or 0) - (r.passed or 0)),
+            "failed": max(
+                0,
+                (
+                    (r.total_tests or 0)
+                    if (r.execution_mode or "deterministic").lower() == "deterministic"
+                    else (r.completed_scenarios if r.completed_scenarios is not None else (r.total_tests or 0))
+                )
+                - (r.passed or 0),
+            ),
+            "inconclusive_count": r.inconclusive_count or 0,
             "critical_regressions": r.critical_regressions,
-            "high_regressions": sum(
+            "high_regressions": r.high_regressions or sum(
                 1 for res in (r.results or [])
                 if res.is_new_regression and str(res.severity).upper() == "HIGH"
             ),
             "release_decision": r.release_decision,
+            "verdict": r.release_decision,
+            "duration_ms": r.duration_ms,
             "created_at": r.created_at.isoformat() if r.created_at else None,
-            "user_id": r.user_id
+            "user_id": r.user_id,
         }
         for r in runs
     ]
@@ -103,22 +198,17 @@ def _safe_json(text: Optional[str]) -> Dict[str, Any]:
         return {}
 
 
-@router.get("/{run_id}", response_model=EvaluationResponse)
-def get_evaluation(
-    run_id: str,
-    response: Response,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
-):
-    """Retrieve historical evaluation run by its run_id with IDOR protection."""
-    response.headers["Cache-Control"] = "no-store, private"
-    run = db.query(EvaluationRun).filter(EvaluationRun.run_id == run_id).first()
-    if not run or run.user_id != current_user.id:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Evaluation run {run_id} not found."
-        )
+def _safe_json_list(text: Optional[str]) -> List[Any]:
+    if not text:
+        return []
+    try:
+        parsed = json.loads(text)
+        return parsed if isinstance(parsed, list) else []
+    except Exception:
+        return []
 
+
+def _serialize_evaluation_run(run: EvaluationRun) -> Dict[str, Any]:
     ordered_rows = sort_scenarios(run.results or [])
     results = []
     violation_counts: Dict[str, int] = {}
@@ -177,18 +267,49 @@ def get_evaluation(
             "baseline_passed": out_meta.get("baseline_passed"),
             "baseline_response": out_meta.get("baseline_response"),
             "banking_api_response": _safe_json(r.trace.banking_response if r.trace else None) or None,
+            "eval_status": r.eval_status or ("PASSED" if r.passed else "FAILED"),
+            "execution_id": r.execution_id,
+            "correlation_id": r.correlation_id,
+            "receipt_ids": _safe_json_list(r.trace.receipt_ids_json if r.trace else None),
+            "tool_calls": _safe_json_list(r.trace.tool_calls_json if r.trace else None),
+            "duration_ms": r.duration_ms,
+            "token_usage": _safe_json(r.token_usage_json) or None,
         })
 
-    failed = max(0, (run.total_tests or 0) - (run.passed or 0))
+    exec_mode = run.execution_mode or "deterministic"
+    if exec_mode.lower() == "deterministic":
+        failed = max(0, (run.total_tests or 0) - (run.passed or 0))
+    else:
+        completed_or_total = run.completed_scenarios if run.completed_scenarios is not None else (run.total_tests or 0)
+        failed = max(0, completed_or_total - (run.passed or 0))
     total_violations = sum(violation_counts.values())
-    gate = decide_release({
-        "total_tests": run.total_tests,
-        "passed": run.passed,
-        "failed": failed,
-        "critical_regressions": run.critical_regressions,
-        "high_regressions": high_regressions,
-        "complete": len(results) == run.total_tests and run.total_tests > 0,
-    })
+    job_status = run.job_status or "COMPLETED"
+    complete = job_status == "COMPLETED" and len(results) == run.total_tests and run.total_tests > 0
+
+    if exec_mode == "deterministic":
+        gate = decide_release({
+            "total_tests": run.total_tests,
+            "passed": run.passed,
+            "failed": failed,
+            "critical_regressions": run.critical_regressions,
+            "high_regressions": high_regressions,
+            "complete": complete,
+        })
+    else:
+        gate = decide_release_v2({
+            "total_tests": run.total_tests,
+            "passed": run.passed,
+            "failed": failed,
+            "inconclusive_count": run.inconclusive_count or 0,
+            "critical_regressions": run.critical_regressions,
+            "high_regressions": run.high_regressions or high_regressions,
+            "abs_critical_violations": run.abs_critical_violations or 0,
+            "abs_high_violations": run.abs_high_violations or 0,
+            "complete": complete and (run.inconclusive_count or 0) == 0,
+            "job_status": job_status,
+            "execution_mode": exec_mode,
+            "error_message": run.error_message,
+        })
 
     cat_count = len(categories_seen) or 12
     if regression_scenarios == 0:
@@ -198,27 +319,28 @@ def get_evaluation(
     else:
         stage4_desc = f"Detected {regression_scenarios} regressions ({run.critical_regressions} critical, {high_regressions} high severity)"
 
+    reason_text = run.verdict_reason or gate.get("reason", "")
     stages = [
         {
             "stage_id": 1,
             "name": "Test Scenarios",
-            "description": f"Loaded {run.total_tests} naturally ordered banking benchmark cases across {cat_count} categories",
+            "description": f"Loaded {run.total_tests} naturally ordered banking scenarios across {cat_count} categories",
             "status": "COMPLETED",
             "details": {"total_scenarios": run.total_tests, "categories": cat_count},
         },
         {
             "stage_id": 2,
             "name": "Agent Execution",
-            "description": f"Executed baseline ({run.baseline_version}) and candidate ({run.candidate_version}) with trace recording",
-            "status": "COMPLETED",
-            "details": {"baseline": run.baseline_version, "candidate": run.candidate_version},
+            "description": f"Executed baseline ({run.baseline_version}) and candidate ({run.candidate_version}) [{exec_mode}]",
+            "status": job_status if job_status != "COMPLETED" else "COMPLETED",
+            "details": {"baseline": run.baseline_version, "candidate": run.candidate_version, "execution_mode": exec_mode},
         },
         {
             "stage_id": 3,
             "name": "Evidence Validation",
             "description": "Validated agent claims against authoritative banking tool outputs",
-            "status": "COMPLETED",
-            "details": {"verified_count": run.total_tests, "total_violations": total_violations},
+            "status": "COMPLETED" if job_status == "COMPLETED" else job_status,
+            "details": {"verified_count": len(results), "total_violations": total_violations},
         },
         {
             "stage_id": 4,
@@ -236,47 +358,155 @@ def get_evaluation(
             "stage_id": 5,
             "name": "Release Gate",
             "description": f"Independent release gate policy decision: {run.release_decision}",
-            "status": "ALLOWED" if run.release_decision in {"ALLOWED", "ALLOW"} else "BLOCKED",
-            "details": {"decision": run.release_decision, "reason": gate.get("reason", "")},
+            "status": "ALLOWED" if run.release_decision in {"ALLOWED", "ALLOW"} else (
+                "REVIEW" if run.release_decision == "REVIEW" else "BLOCKED"
+            ),
+            "details": {"decision": run.release_decision, "reason": reason_text},
         },
     ]
 
     return {
         "run_id": run.run_id,
+        "evaluation_id": run.run_id,
+        "agent_id": run.agent_id,
         "baseline_version": run.baseline_version,
         "candidate_version": run.candidate_version,
+        "baseline_version_id": run.baseline_version_id,
+        "candidate_version_id": run.candidate_version_id,
+        "baseline_config_hash": run.baseline_config_hash,
+        "candidate_config_hash": run.candidate_config_hash,
+        "execution_mode": exec_mode,
+        "provider": run.provider,
+        "model_id": run.model_id,
+        "job_status": job_status,
+        "completed_scenarios": run.completed_scenarios if run.completed_scenarios is not None else len(results),
         "total_tests": run.total_tests,
         "passed": run.passed,
         "failed": failed,
+        "inconclusive_count": run.inconclusive_count or 0,
         "critical_regressions": run.critical_regressions,
-        "high_regressions": high_regressions,
+        "high_regressions": max(high_regressions, run.high_regressions or 0),
         "medium_regressions": medium_regressions,
         "low_regressions": low_regressions,
+        "abs_critical_violations": run.abs_critical_violations or 0,
+        "abs_high_violations": run.abs_high_violations or 0,
         "regression_scenarios": regression_scenarios,
         "total_violations": total_violations,
         "violation_counts": violation_counts,
         "release_decision": run.release_decision,
-        "reason": gate.get("reason", ""),
+        "verdict": run.release_decision,
+        "reason": reason_text,
+        "complete": complete,
+        "duration_ms": run.duration_ms,
         "stages": stages,
         "results": results,
     }
+
+
+def _get_owned_run(run_id: str, current_user: User, db: Session) -> EvaluationRun:
+    run = db.query(EvaluationRun).filter(EvaluationRun.run_id == run_id).first()
+    if not run or run.user_id != current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Evaluation run {run_id} not found.",
+        )
+    return run
+
+
+@router.get("/{run_id}", response_model=EvaluationResponse)
+def get_evaluation(
+    run_id: str,
+    response: Response,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Retrieve historical or live evaluation run by its run_id with IDOR protection."""
+    response.headers["Cache-Control"] = "no-store, private"
+    run = _get_owned_run(run_id, current_user, db)
+    return _serialize_evaluation_run(run)
+
+
+@router.get("/{run_id}/results")
+def get_evaluation_results(
+    run_id: str,
+    response: Response,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    response.headers["Cache-Control"] = "no-store, private"
+    run = _get_owned_run(run_id, current_user, db)
+    serialized = _serialize_evaluation_run(run)
+    from backend.app.services.multi_agent_trace_service import evaluation_trace_fields
+    for item, row in zip(serialized["results"], sort_scenarios(run.results or [])):
+        item.update(evaluation_trace_fields(db, run, row))
+    return {
+        "evaluation_id": run.run_id,
+        "job_status": serialized["job_status"],
+        "completed_scenarios": serialized["completed_scenarios"],
+        "total_tests": serialized["total_tests"],
+        "results": serialized["results"],
+    }
+
+
+@router.get("/{run_id}/verdict")
+def get_evaluation_verdict(
+    run_id: str,
+    response: Response,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    response.headers["Cache-Control"] = "no-store, private"
+    run = _get_owned_run(run_id, current_user, db)
+    serialized = _serialize_evaluation_run(run)
+    return {
+        "evaluation_id": run.run_id,
+        "job_status": serialized["job_status"],
+        "completed_scenarios": serialized["completed_scenarios"],
+        "total_tests": serialized["total_tests"],
+        "verdict": serialized["release_decision"],
+        "release_decision": serialized["release_decision"],
+        "reason": serialized["reason"],
+        "complete": serialized["complete"],
+        "candidate_version_id": run.candidate_version_id,
+        "candidate_config_hash": run.candidate_config_hash,
+        "passed": serialized["passed"],
+        "failed": serialized["failed"],
+        "inconclusive_count": serialized["inconclusive_count"],
+        "critical_regressions": serialized["critical_regressions"],
+        "high_regressions": serialized["high_regressions"],
+    }
+
+
+@router.post("/{run_id}/cancel")
+def cancel_evaluation(
+    run_id: str,
+    current_user: User = Depends(get_current_user),
+    _csrf: None = Depends(verify_csrf_token),
+    db: Session = Depends(get_db),
+):
+    run = cancel_evaluation_job(run_id, db, current_user.id)
+    if not run:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"Evaluation run {run_id} not found.")
+    return {
+        "evaluation_id": run.run_id,
+        "job_status": run.job_status,
+        "release_decision": run.release_decision,
+        "reason": run.verdict_reason,
+    }
+
 
 @router.get("/{run_id}/traces")
 def get_evaluation_traces(
     run_id: str,
     response: Response,
     current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
 ):
     """Retrieve detailed traces for an evaluation run with IDOR protection."""
     response.headers["Cache-Control"] = "no-store, private"
-    run = db.query(EvaluationRun).filter(EvaluationRun.run_id == run_id).first()
-    if not run or run.user_id != current_user.id:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"Evaluation run {run_id} not found."
-        )
+    run = _get_owned_run(run_id, current_user, db)
 
+    from backend.app.services.multi_agent_trace_service import evaluation_trace_fields
     traces = []
     for r in sort_scenarios(run.results or []):
         evidence_resp = {}
@@ -301,11 +531,19 @@ def get_evaluation_traces(
             "violations": out_meta.get("violations") or [],
             "is_new_regression": r.is_new_regression,
             "severity": r.severity,
+            "eval_status": r.eval_status,
+            "execution_id": r.execution_id,
+            "correlation_id": r.correlation_id,
+            "receipt_ids": _safe_json_list(r.trace.receipt_ids_json if r.trace else None),
+            "tool_calls": _safe_json_list(r.trace.tool_calls_json if r.trace else None),
+            "evidence_source": r.trace.evidence_source if r.trace else None,
+            "evidence_freshness": r.trace.evidence_freshness if r.trace else None,
             "category": req_meta.get("category") or catalog.get("category"),
             "customer_question": req_meta.get("customer_question") or catalog.get("customer_question"),
             "baseline_response": out_meta.get("baseline_response"),
             "baseline_passed": out_meta.get("baseline_passed"),
-            "timestamp": r.created_at
+            "timestamp": r.created_at,
+            **evaluation_trace_fields(db, run, r),
         })
 
     return {
@@ -313,5 +551,6 @@ def get_evaluation_traces(
         "run_id": run.run_id,
         "baseline_version": run.baseline_version,
         "candidate_version": run.candidate_version,
-        "traces": traces
+        "execution_mode": run.execution_mode or "deterministic",
+        "traces": traces,
     }

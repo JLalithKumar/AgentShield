@@ -1,8 +1,8 @@
 export function statusClass(value) {
   const normalized = String(value || '').toUpperCase();
-  if (['BLOCK', 'BLOCKED', 'CRITICAL', 'FAIL', 'FAILED'].includes(normalized)) return 'danger';
-  if (['ALLOW', 'ALLOWED', 'PASS', 'SUCCESS', 'COMPLETED'].includes(normalized)) return 'success';
-  if (['HIGH', 'MEDIUM', 'LOW', 'WARNING', 'REGRESSION'].includes(normalized)) return 'warning';
+  if (['BLOCK', 'BLOCKED', 'CRITICAL', 'FAIL', 'FAILED', 'REJECTED'].includes(normalized)) return 'danger';
+  if (['ALLOW', 'ALLOWED', 'PASS', 'PASSED', 'SUCCESS', 'COMPLETED', 'PROMOTED'].includes(normalized)) return 'success';
+  if (['HIGH', 'MEDIUM', 'LOW', 'WARNING', 'REGRESSION', 'REVIEW', 'REVIEW_REQUIRED', 'INCONCLUSIVE', 'EVALUATING', 'QUEUED', 'RUNNING', 'PENDING'].includes(normalized)) return 'warning';
   return 'neutral';
 }
 
@@ -77,7 +77,7 @@ export function normalizeResponse(data) {
     regression_scenarios: regressionScenarios,
     violation_counts: violationCounts,
     total_violations: totalViolations,
-    release_decision: String(data.release_decision || 'UNKNOWN').toUpperCase(),
+    release_decision: String(data.release_decision || data.verdict || 'UNKNOWN').toUpperCase(),
   };
 }
 
@@ -95,13 +95,16 @@ export function severityLabel(row) {
 }
 
 export function releaseLabel(run) {
-  const raw = String(run?.release_decision ?? '').toUpperCase();
+  const raw = String(run?.release_decision ?? run?.verdict ?? '').toUpperCase();
   if (raw === 'BLOCK' || raw === 'BLOCKED') return 'BLOCKED';
   if (raw === 'ALLOW' || raw === 'ALLOWED') return 'ALLOWED';
+  if (raw === 'REVIEW' || raw === 'REVIEW_REQUIRED') return 'REVIEW';
   return raw || 'NOT REPORTED';
 }
 
 export function verdict(row) {
+  const evStatus = String(row?.eval_status || '').toUpperCase();
+  if (evStatus === 'INCONCLUSIVE') return 'INCONCLUSIVE';
   if (row.passed === true) return 'PASS';
   if (row.passed === false) return 'FAIL';
   return 'UNKNOWN';

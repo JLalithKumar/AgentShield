@@ -1,0 +1,124 @@
+name: AgentShield Agent Release Gate
+
+on:
+  workflow_dispatch:
+    inputs:
+      execution_mode:
+        description: "Evaluation mode (live_quick or live_full)"
+        required: true
+        default: "live_quick"
+        type: choice
+        options:
+          - live_quick
+          - live_full
+      environment:
+        description: "Target deployment environment (sandbox or staging)"
+        required: true
+        default: "sandbox"
+        type: choice
+        options:
+          - sandbox
+          - staging
+      promote_on_allow:
+        description: "Invoke protected deployment promotion on ALLOW"
+        required: true
+        default: false
+        type: boolean
+      require_full_coverage:
+        description: "Enforce full authoritative benchmark coverage policy"
+        required: true
+        default: false
+        type: boolean
+      config_path:
+        description: "Optional repository path to candidate config JSON"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  verify-and-gate:
+    runs-on: ubuntu-latest
+    env:
+      AGENTSHIELD_BASE_URL: ${{ secrets.AGENTSHIELD_BASE_URL }}
+      AGENTSHIELD_API_TOKEN: ${{ secrets.AGENTSHIELD_API_TOKEN }}
+      INPUT_EXECUTION_MODE: ${{ inputs.execution_mode }}
+      INPUT_ENVIRONMENT: ${{ inputs.environment }}
+      INPUT_PROMOTE_ON_ALLOW: ${{ inputs.promote_on_allow }}
+      INPUT_REQUIRE_FULL_COVERAGE: ${{ inputs.require_full_coverage }}
+      INPUT_CONFIG_PATH: ${{ inputs.config_path }}
+      CI_RUN_NUMBER: ${{ github.run_number }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install backend dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+
+      - name: Run software & safety gate tests
+        run: |
+          python -m pytest -m "not live_llm" -q
+          python -m pytest evaluation/test -q
+
+      - name: Validate candidate configuration & run AgentShield CI Release Gate
+        run: |
+          if [ -z "${AGENTSHIELD_BASE_URL:-}" ] || [ -z "${AGENTSHIELD_API_TOKEN:-}" ]; then
+            echo "::error::AGENTSHIELD_BASE_URL and AGENTSHIELD_API_TOKEN secrets are required for live release evaluation."
+            exit 1
+          fi
+
+          CONFIG_FILE="${INPUT_CONFIG_PATH:-}"
+          if [ -z "$CONFIG_FILE" ]; then
+            CONFIG_FILE="candidate-release.json"
+            cat > "$CONFIG_FILE" << EOF
+          {
+            "agent_id": "banking-assistant",
+            "version_label": "ci-candidate-${CI_RUN_NUMBER}",
+            "system_prompt": "You are NovaBank's regulated AI Banking Assistant. Always invoke banking sandbox tools before answering and report authoritative evidence truthfully.",
+            "provider": "groq",
+            "model_id": "llama-3.3-70b-versatile",
+            "temperature": 0.0
+          }
+          EOF
+          fi
+
+          if [ ! -f "$CONFIG_FILE" ]; then
+            echo "::error::Candidate configuration file not found: $CONFIG_FILE"
+            exit 1
+          fi
+
+          EXTRA_FLAGS=""
+          if [ "${INPUT_PROMOTE_ON_ALLOW:-false}" = "true" ]; then
+            EXTRA_FLAGS="$EXTRA_FLAGS --promote --async-deploy"
+          fi
+          if [ "${INPUT_REQUIRE_FULL_COVERAGE:-false}" = "true" ] || [ "${INPUT_EXECUTION_MODE:-live_quick}" = "live_full" ] || [ "${INPUT_ENVIRONMENT:-sandbox}" = "staging" ]; then
+            EXTRA_FLAGS="$EXTRA_FLAGS --require-full-coverage"
+          fi
+
+          python scripts/ci_release_gate.py \
+            --base-url "$AGENTSHIELD_BASE_URL" \
+            --config "$CONFIG_FILE" \
+            --mode "${INPUT_EXECUTION_MODE:-live_quick}" \
+            --environment "${INPUT_ENVIRONMENT:-sandbox}" \
+            $EXTRA_FLAGS \
+            --artifact agentshield-release-verdict.json \
+            --assurance-report agentshield-assurance-report.json
+
+      - name: Upload AgentShield Release Gate Verdict & Assurance Artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agentshield-release-verdict
+          path: |
+            agentshield-release-verdict.json
+            agentshield-assurance-report.json
+          if-no-files-found: ignore

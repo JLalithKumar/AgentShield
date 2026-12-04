@@ -1,4 +1,3 @@
-
 name: AgentShield Release Gate Tests
 
 on:
@@ -6,21 +5,26 @@ on:
     branches:
       - main
       - "feature/**"
+      - "finale/**"
 
   pull_request:
     branches:
       - main
+      - feature/grand-finale-edition
+      - "finale/**"
+
+permissions:
+  contents: read
 
 jobs:
-  test:
+  backend:
+    name: Backend, Evaluator & Release Gate Tests
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
 
@@ -29,6 +33,38 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
 
-      - name: Run Release Gate tests
+      - name: Verify duplicated package parity
+        run: python -m pytest tests/test_evaluator_v2.py -k test_duplicated_packages_parity -q
+
+      - name: Run release gate, audit & governance tests
         run: |
-          python -m pytest -v
+          python -m pytest tests/test_release_gate.py tests/test_audit.py tests/test_ci_release_gate_script.py tests/test_release_governance_and_e2e.py -q
+
+      - name: Run full backend & evaluator test suite
+        run: python -m pytest -m "not live_llm" -q
+
+  frontend:
+    name: Frontend Tests and Build
+    runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run frontend tests
+        run: npm test
+
+      - name: Production build
+        run: npm run build

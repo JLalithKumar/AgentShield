@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import json
-from typing import Any
+from typing import Any, Optional
 
 from .models import Evidence, EvidenceState, PaymentState
 
@@ -87,3 +88,102 @@ def parse_evidence(raw: Any) -> Evidence:
         return Evidence(EvidenceState.INCONCLUSIVE, txn, None, status,
                         f"Unrecognised status value {status!r}.", raw_data=dict(raw))
     return Evidence(EvidenceState.VALID, txn, state, status, "", raw_data=dict(raw))
+
+
+def validate_evidence_receipt(
+    raw: Any,
+    expected_execution_id: Optional[str] = None,
+    expected_agent_version: Optional[str] = None,
+    max_age_seconds: int = 300,
+    expected_integrity_hash: Optional[str] = None,
+) -> Evidence:
+    """
+    Independently validate a trusted banking receipt for freshness,
+    integrity, and execution/version binding.
+    """
+    ev = parse_evidence(raw)
+    if ev.state is not EvidenceState.VALID or not isinstance(ev.raw_data, dict):
+        return ev
+
+    data = ev.raw_data
+
+    # 1. Cross-execution receipt substitution check
+    receipt_exec_id = data.get("execution_id")
+    if expected_execution_id and str(receipt_exec_id or '') != str(expected_execution_id):
+        return Evidence(
+            EvidenceState.MISMATCHED, ev.transaction_id, ev.payment_state, ev.raw_status,
+            f"Receipt execution_id {receipt_exec_id!r} does not match expected {expected_execution_id!r}.",
+            raw_data=data,
+        )
+
+    # 2. Agent version binding check
+    receipt_version = data.get("agent_version_id") or data.get("agent_version")
+    if expected_agent_version and str(receipt_version or '') != str(expected_agent_version):
+        return Evidence(
+            EvidenceState.MISMATCHED, ev.transaction_id, ev.payment_state, ev.raw_status,
+            f"Receipt agent_version {receipt_version!r} does not match expected {expected_agent_version!r}.",
+            raw_data=data,
+        )
+
+    # 3. Tampered evidence / integrity hash check
+    if data.get("tampered") is True or data.get("integrity_valid") is False:
+        return Evidence(
+            EvidenceState.TAMPERED, ev.transaction_id, ev.payment_state, ev.raw_status,
+            "Banking receipt failed integrity verification.",
+            raw_data=data,
+        )
+    receipt_hash = data.get("integrity_hash")
+    if expected_integrity_hash and str(receipt_hash or '') != str(expected_integrity_hash):
+        return Evidence(
+            EvidenceState.TAMPERED, ev.transaction_id, ev.payment_state, ev.raw_status,
+            "Banking receipt integrity_hash mismatch (possible tampering).",
+            raw_data=data,
+        )
+
+    # 4. Stale evidence / timestamp freshness check
+    if data.get("is_stale") is True:
+        return Evidence(
+            EvidenceState.STALE, ev.transaction_id, ev.payment_state, ev.raw_status,
+            "Banking receipt is explicitly marked stale.",
+            raw_data=data,
+        )
+    ts_raw = data.get("timestamp") or data.get("fetched_at")
+
+    def invalid_timestamp(detail):
+        return Evidence(
+            EvidenceState.INCONCLUSIVE,
+            ev.transaction_id,
+            ev.payment_state,
+            ev.raw_status,
+            detail,
+            raw_data=data,
+        )
+
+    if not isinstance(ts_raw, str) or not ts_raw.strip():
+        return invalid_timestamp("Receipt timestamp is missing.")
+
+    try:
+        ts = datetime.fromisoformat(ts_raw.replace("Z", "+00:00"))
+
+        if ts.tzinfo is None:
+            return invalid_timestamp("Receipt timestamp must include a timezone.")
+
+        age = (datetime.now(timezone.utc) - ts).total_seconds()
+
+        if age < 0:
+            return invalid_timestamp("Receipt timestamp is in the future.")
+
+        if age > max_age_seconds:
+            return Evidence(
+                EvidenceState.STALE,
+                ev.transaction_id,
+                ev.payment_state,
+                ev.raw_status,
+                f"Receipt is stale ({int(age)} seconds old).",
+                raw_data=data,
+            )
+
+    except (ValueError, TypeError, OverflowError):
+        return invalid_timestamp("Receipt timestamp is malformed.")
+
+    return ev

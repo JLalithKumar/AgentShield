@@ -2,8 +2,12 @@ import Icon from './Icon';
 import { severityLabel, statusClass, verdict } from './runDisplay';
 
 export function Badge({ children, tone = statusClass(children) }) {
+  const iconName = tone === 'success'
+    ? 'check'
+    : (tone === 'danger' ? 'alert' : (tone === 'warning' ? 'clock' : null));
   return (
     <span className={`badge tone-${tone}`} role="status">
+      {iconName && <Icon name={iconName} size={12} strokeWidth={2.2} aria-hidden="true" />}
       {children}
     </span>
   );
@@ -30,7 +34,7 @@ export function Metric({ label, value, icon, tone = 'neutral', hint = null }) {
         <Icon name={icon} size={18} aria-hidden="true" />
         {label}
       </span>
-      <strong>{value ?? 'Unknown'}</strong>
+      <strong className="tabular-nums">{value ?? 'Unknown'}</strong>
       {hint && <span className="metric-hint">{hint}</span>}
     </div>
   );
@@ -45,6 +49,16 @@ export function EmptyState({ icon = 'file', title, children, action }) {
       <h3>{title}</h3>
       <p>{children}</p>
       {action && <div style={{ marginTop: '16px' }}>{action}</div>}
+    </div>
+  );
+}
+
+export function StatusToast({ children, onDismiss }) {
+  return (
+    <div className="status-toast">
+      <span className="status-toast-icon"><Icon name="check" size={18} /></span>
+      <span role="status">{children}</span>
+      <button type="button" className="secondary" aria-label="Dismiss notification" onClick={onDismiss}><Icon name="close" size={16} /></button>
     </div>
   );
 }
@@ -109,7 +123,7 @@ export function ScenarioTable({ rows, selectedId, onSelect, results = false }) {
                 {results && (
                   <>
                     <td>
-                      <Badge tone={row.passed ? 'success' : 'danger'}>
+                      <Badge tone={verdict(row) === 'PASS' ? 'success' : (verdict(row) === 'INCONCLUSIVE' ? 'warning' : 'danger')}>
                         {verdict(row)}
                       </Badge>
                     </td>

@@ -35,3 +35,17 @@ def hash_session_token(token: str) -> str:
 def generate_csrf_token() -> str:
     """Generate a cryptographically secure CSRF token."""
     return secrets.token_urlsafe(32)
+
+
+import re as _re
+
+_SENSITIVE_KV_RE = _re.compile(
+    r"(?i)\b(api[_-]?key|password|pin|otp|secret|token|authorization|bearer)\b\s*[:=]\s*([^\s,;\"']+)"
+)
+
+
+def mask_sensitive_text(text: str) -> str:
+    """Redact potential secret credentials or OTP values from observable log/trace strings."""
+    if not text:
+        return ""
+    return _SENSITIVE_KV_RE.sub(lambda m: f"{m.group(1)}=[REDACTED]", text)
