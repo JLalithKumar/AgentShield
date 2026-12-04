@@ -66,3 +66,20 @@ Desktop.ini
 # Local test artifacts
 playwright-report/
 test-results/
+
+# Terraform state, saved plans, backend configs & secret variable files
+.terraform/
+.terraform.lock.hcl
+*.tfstate
+*.tfstate.*
+*.tfstate.backup
+*.tfplan
+tfplan
+*.plan
+backend.hcl
+backend.tf
+*.tfvars
+!*.tfvars.example
+*.pem
+*.key
+*.crt

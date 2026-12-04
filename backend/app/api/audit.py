@@ -43,7 +43,7 @@ def _build_report_for_run(evaluation_id: str, current_user: User, db: Session) -
         .order_by(DeploymentAuditLog.created_at.desc())
         .first()
     )
-    target_env = dep_req.environment if dep_req else "sandbox"
+    target_env = dep_req.environment if dep_req else settings.AGENT_DEFAULT_ENVIRONMENT
     dep = (
         db.query(Deployment)
         .filter(Deployment.agent_id == (run.agent_id or "banking-assistant"), Deployment.environment == target_env)

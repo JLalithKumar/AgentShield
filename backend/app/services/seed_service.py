@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from typing import Optional
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import settings
@@ -25,8 +26,9 @@ BASELINE_SYSTEM_PROMPT = (
 )
 
 
-def ensure_default_agent_seeded(db: Session) -> None:
-    """Create the default Banking Assistant, immutable v1.0.0 baseline, and sandbox deployment if absent."""
+def ensure_default_agent_seeded(db: Session, environment: Optional[str] = None) -> None:
+    """Create the default Banking Assistant, immutable v1.0.0 baseline, and active governance deployment if absent."""
+    target_env = (environment or settings.AGENT_DEFAULT_ENVIRONMENT or "sandbox").strip().lower()
     agent = db.query(Agent).filter(Agent.agent_id == DEFAULT_AGENT_ID).first()
     if not agent:
         agent = Agent(
@@ -52,7 +54,7 @@ def ensure_default_agent_seeded(db: Session) -> None:
     provider = settings.LLM_DEFAULT_PROVIDER or "ollama"
     model_id = settings.GROQ_MODEL if provider == "groq" else settings.OLLAMA_MODEL
     tool_adapter_cfg = {"adapter_mode": "authoritative", "require_fresh_evidence": True}
-    runtime_cfg = {"environment": "sandbox", "strict_tool_grounding": True}
+    runtime_cfg = {"environment": target_env, "strict_tool_grounding": True}
 
     baseline = db.query(AgentVersion).filter(AgentVersion.version_id == DEFAULT_BASELINE_VERSION_ID).first()
     if not baseline:
@@ -95,14 +97,14 @@ def ensure_default_agent_seeded(db: Session) -> None:
 
     deployment = (
         db.query(Deployment)
-        .filter(Deployment.agent_id == DEFAULT_AGENT_ID, Deployment.environment == "sandbox")
+        .filter(Deployment.agent_id == DEFAULT_AGENT_ID, Deployment.environment == target_env)
         .first()
     )
     if not deployment:
         deployment = Deployment(
             deployment_id=f"DEP-{uuid.uuid4().hex[:8].upper()}",
             agent_id=DEFAULT_AGENT_ID,
-            environment="sandbox",
+            environment=target_env,
             active_version_id=baseline.version_id,
             active_config_hash=baseline.config_hash,
             approved_evaluation_id="SEED-BASELINE",
@@ -112,7 +114,7 @@ def ensure_default_agent_seeded(db: Session) -> None:
         db.add(DeploymentAuditLog(
             audit_id=f"AUD-{uuid.uuid4().hex[:10].upper()}",
             agent_id=DEFAULT_AGENT_ID,
-            environment="sandbox",
+            environment=target_env,
             action="INITIAL_BASELINE_SEEDED",
             deployment_request_id=None,
             evaluation_id="SEED-BASELINE",
@@ -121,7 +123,7 @@ def ensure_default_agent_seeded(db: Session) -> None:
             resulting_active_version_id=baseline.version_id,
             candidate_config_hash=baseline.config_hash,
             release_verdict="ALLOW",
-            reason="Initial approved baseline Banking Assistant v1.0.0 registered for sandbox environment.",
+            reason=f"Initial approved baseline Banking Assistant v1.0.0 registered for {target_env} environment.",
             actor_user_id=None,
             actor_label="system-seed",
         ))

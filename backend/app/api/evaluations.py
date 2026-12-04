@@ -74,11 +74,17 @@ def trigger_evaluation(
                 detail=f"Evaluation failed to complete: {str(exc)}",
             )
 
-    ensure_default_agent_seeded(db)
+    target_env = (request.environment or settings.AGENT_DEFAULT_ENVIRONMENT).strip().lower()
+    if target_env not in {"sandbox", "staging", "production"}:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unsupported evaluation environment {target_env!r}.",
+        )
+    ensure_default_agent_seeded(db, environment=target_env)
     agent_id = request.agent_id or DEFAULT_AGENT_ID
     dep = (
         db.query(Deployment)
-        .filter(Deployment.agent_id == agent_id, Deployment.environment == "sandbox")
+        .filter(Deployment.agent_id == agent_id, Deployment.environment == target_env)
         .first()
     )
     baseline_id = request.baseline_version_id or (dep.active_version_id if dep else None)

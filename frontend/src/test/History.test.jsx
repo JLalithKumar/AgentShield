@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App from '../App';
-import { SCENARIOS } from '../demoResults';
+import { SCENARIOS } from '../scenarioCatalog';
 
 // Only mock API responses here; this does NOT call the real backend.
 function makeApiRun(candidate) {
@@ -40,6 +40,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
@@ -54,6 +55,7 @@ describe('AgentShield session-only evaluation history', () => {
   });
 
   it('does not misrepresent synthetic demo previews as backend history', async () => {
+    vi.stubEnv('VITE_ENABLE_SAMPLE_PREVIEWS', 'true');
     const user = userEvent.setup();
     render(<App />);
     await user.click(screen.getByRole('button', { name: 'Preview Demo Data' }));

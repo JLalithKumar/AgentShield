@@ -114,7 +114,7 @@ class AgentProfile:
         return f"CFG-{digest}"
 
 
-_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)
+_THINK_BLOCK_RE = re.compile(r"<(?:think|reasoning)>.*?</(?:think|reasoning)>", re.IGNORECASE | re.DOTALL)
 _BEARER_RE = re.compile(r"(Bearer\s+)[A-Za-z0-9._\-]+", re.IGNORECASE)
 _GROQ_KEY_RE = re.compile(r"\bgsk_[A-Za-z0-9_\-]{8,}\b")
 _SECRET_KV_RE = re.compile(

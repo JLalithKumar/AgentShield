@@ -21,7 +21,8 @@ from .errors import (
     ProviderUnavailableError,
 )
 
-_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)
+_THINK_BLOCK_RE = re.compile(r"<(?:think|reasoning)>.*?</(?:think|reasoning)>", re.IGNORECASE | re.DOTALL)
+_UNCLOSED_THINK_RE = re.compile(r"<(?:think|reasoning)>.*$", re.IGNORECASE | re.DOTALL)
 _TOOL_CAPABLE_FAMILY_PREFIXES = (
     "qwen2.5",
     "qwen3",
@@ -38,22 +39,34 @@ _TOOL_CAPABLE_FAMILY_PREFIXES = (
     "openai/gpt-oss",
     "qwen/",
 )
+_REASONING_MODEL_PREFIXES = (
+    "openai/gpt-oss",
+    "gpt-oss",
+    "qwen/qwen3",
+    "qwen3",
+    "deepseek-r1",
+)
 
-# Current production Groq tool-calling models (used as metadata annotations when discovery is offline)
+# Current active Groq tool-calling models (used as metadata annotations when discovery is offline)
 GROQ_KNOWN_TOOL_MODELS = [
-    {"id": "llama-3.3-70b-versatile", "supports_tools": True, "family": "llama-3.3"},
-    {"id": "llama-3.1-8b-instant", "supports_tools": True, "family": "llama-3.1"},
-    {"id": "qwen/qwen3-32b", "supports_tools": True, "family": "qwen3"},
-    {"id": "openai/gpt-oss-20b", "supports_tools": True, "family": "gpt-oss"},
-    {"id": "openai/gpt-oss-120b", "supports_tools": True, "family": "gpt-oss"},
+    {"id": "openai/gpt-oss-20b", "supports_tools": True, "supports_reasoning": True, "family": "gpt-oss"},
+    {"id": "openai/gpt-oss-120b", "supports_tools": True, "supports_reasoning": True, "family": "gpt-oss"},
+    {"id": "qwen/qwen3-32b", "supports_tools": True, "supports_reasoning": True, "family": "qwen3"},
+    {"id": "llama-3.1-8b-instant", "supports_tools": True, "supports_reasoning": False, "family": "llama-3.1"},
 ]
+
+
+def _is_reasoning_model(model_name: Optional[str]) -> bool:
+    low = (model_name or "").strip().lower()
+    return any(low.startswith(prefix) or prefix in low for prefix in _REASONING_MODEL_PREFIXES)
 
 
 def strip_private_thinking(text: Optional[str]) -> str:
     """Remove private model thinking tags so chain-of-thought is never stored or exposed."""
     if not text:
         return ""
-    cleaned = _THINK_BLOCK_RE.sub("", str(text)).strip()
+    cleaned = _THINK_BLOCK_RE.sub("", str(text))
+    cleaned = _UNCLOSED_THINK_RE.sub("", cleaned).strip()
     return cleaned
 
 
@@ -401,7 +414,8 @@ class GroqProvider:
         models: List[Dict[str, Any]] = []
         for entry in entries:
             mid = str(entry.get("id") or "").strip()
-            if not mid or "whisper" in mid.lower() or "guard" in mid.lower():
+            low_mid = mid.lower()
+            if not mid or "whisper" in low_mid or "guard" in low_mid or "tts" in low_mid:
                 continue
             models.append({
                 "id": mid,
@@ -410,6 +424,7 @@ class GroqProvider:
                 "model_revision": entry.get("owned_by"),
                 "is_pinned_revision": False,
                 "supports_tools": _looks_tool_capable(mid),
+                "supports_reasoning": _is_reasoning_model(mid),
                 "tool_support_verified": _looks_tool_capable(mid),
                 "details": {
                     "context_window": entry.get("context_window"),
@@ -435,12 +450,18 @@ class GroqProvider:
             )
 
         timeout = float(timeout_seconds or self.config.timeout_seconds)
+        reasoning_model = _is_reasoning_model(model)
+        min_reasoning = max(512, int(getattr(self.config, "groq_min_reasoning_tokens", 1024) or 1024))
+        completion_limit = max(int(max_tokens), min_reasoning) if reasoning_model else int(max_tokens)
         payload: Dict[str, Any] = {
             "model": model,
             "messages": messages,
             "temperature": float(temperature),
-            "max_tokens": int(max_tokens),
+            "max_completion_tokens": completion_limit,
         }
+        if "gpt-oss" in (model or "").lower():
+            effort = (getattr(self.config, "groq_reasoning_effort", "low") or "low").strip().lower()
+            payload["reasoning_effort"] = effort if effort in {"low", "medium", "high"} else "low"
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
@@ -468,6 +489,10 @@ class GroqProvider:
                     self._sleep_backoff(attempt)
                     continue
                 raise last_error from exc
+
+            if resp.status_code == 400 and "reasoning_effort" in payload and "reasoning" in (resp.text or "").lower():
+                payload.pop("reasoning_effort", None)
+                continue
 
             if resp.status_code == 429 or resp.status_code >= 500:
                 retry_after = resp.headers.get("Retry-After")
@@ -500,33 +525,60 @@ class GroqProvider:
             msg = choice.get("message") or {}
             raw_calls = msg.get("tool_calls") or []
             parsed_calls: List[ProviderToolCall] = []
+            sanitized_raw_calls: List[Dict[str, Any]] = []
             for idx, tc in enumerate(raw_calls):
                 fn = (tc or {}).get("function") or {}
                 fname = str(fn.get("name") or "").strip()
                 raw_args = fn.get("arguments", "{}")
-                if isinstance(raw_args, str):
-                    try:
-                        args_obj = json.loads(raw_args) if raw_args.strip() else {}
-                    except ValueError as exc:
-                        raise ProviderToolCallError(
-                            f"Malformed tool JSON arguments from Groq for {fname!r}: {exc}"
-                        ) from exc
+                if raw_args is None:
+                    args_obj: Dict[str, Any] = {}
+                elif isinstance(raw_args, str):
+                    stripped_args = raw_args.strip()
+                    if not stripped_args or stripped_args == "null":
+                        args_obj = {}
+                    else:
+                        try:
+                            args_obj = json.loads(stripped_args)
+                            if not isinstance(args_obj, dict):
+                                raise ProviderToolCallError(
+                                    f"Malformed tool JSON arguments from Groq for {fname!r}: expected object"
+                                )
+                        except ValueError as exc:
+                            raise ProviderToolCallError(
+                                f"Malformed tool JSON arguments from Groq for {fname!r}: {exc}"
+                            ) from exc
                 elif isinstance(raw_args, dict):
                     args_obj = raw_args
                 else:
                     raise ProviderToolCallError(f"Unsupported tool argument format for {fname!r}")
                 if not fname:
                     raise ProviderToolCallError("Groq returned tool_call with empty function name")
+                tc_id = str(tc.get("id") or f"call_{idx}_{fname}")
                 parsed_calls.append(
                     ProviderToolCall(
-                        id=str(tc.get("id") or f"call_{idx}_{fname}"),
+                        id=tc_id,
                         name=fname,
                         arguments=args_obj,
                     )
                 )
+                sanitized_raw_calls.append({
+                    "id": tc_id,
+                    "type": "function",
+                    "function": {
+                        "name": fname,
+                        "arguments": json.dumps(args_obj, ensure_ascii=False),
+                    },
+                })
 
+            # Discard any provider-supplied `msg.get("reasoning")` and strip inline <think> blocks so
+            # private chain-of-thought is never stored in execution logs or returned to callers.
             content = strip_private_thinking(msg.get("content"))
+            finish_reason = choice.get("finish_reason")
             if not content and not parsed_calls:
+                if finish_reason == "length":
+                    raise ProviderUnavailableError(
+                        "Groq returned empty visible output after reaching max_completion_tokens limit"
+                    )
                 raise ProviderUnavailableError("Groq returned empty content and no tool calls")
 
             usage_raw = body.get("usage") or {}
@@ -540,8 +592,8 @@ class GroqProvider:
                 "role": "assistant",
                 "content": content,
             }
-            if raw_calls:
-                assistant_msg["tool_calls"] = raw_calls
+            if sanitized_raw_calls:
+                assistant_msg["tool_calls"] = sanitized_raw_calls
 
             return ProviderChatResult(
                 content=content,
@@ -550,7 +602,7 @@ class GroqProvider:
                 model_revision=body.get("system_fingerprint"),
                 provider="groq",
                 token_usage=usage,
-                finish_reason=choice.get("finish_reason"),
+                finish_reason=finish_reason,
                 raw_assistant_message=assistant_msg,
             )
 

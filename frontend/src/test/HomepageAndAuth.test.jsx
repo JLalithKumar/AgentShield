@@ -45,29 +45,25 @@ describe('Homepage Component', () => {
     expect(screen.getAllByRole('button', { name: /launch evaluation engine/i })[0]).toBeInTheDocument();
     expect(screen.getByRole('link', { name: /discover how it works/i })).toBeInTheDocument();
 
-    // Problem Statement & Verification Architecture Mention
+    // Problem Statement & ReleaseStory Walkthrough
     expect(screen.getByRole('heading', { name: /Why Financial AI Agents Fail Silently in Production/i })).toBeInTheDocument();
-    expect(screen.getByText(/Policy Check: Payment Verification/i)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /From configuration to customer/i })).toBeInTheDocument();
+    expect(screen.getByText(/Explore the release gate/i)).toBeInTheDocument();
     expect(screen.queryByText(/\bT002\b/)).not.toBeInTheDocument();
-
-    // 5-Stage Workflow Pipeline
-    expect(screen.getByRole('heading', { name: /The 5-Stage Evaluation Pipeline/i })).toBeInTheDocument();
-    expect(screen.getByText(/Structured Scenario Suite/i)).toBeInTheDocument();
     expect(screen.queryByText(/Visionet|Techthon|Code Battalions/i)).not.toBeInTheDocument();
-    expect(screen.getByText(/Record 9 Observable Steps/i)).toBeInTheDocument();
-    expect(screen.getByText(/Validate Against Tools/i)).toBeInTheDocument();
-    expect(screen.getByText(/Version Regression Engine/i)).toBeInTheDocument();
-    expect(screen.getByText(/Automated Release Gate/i)).toBeInTheDocument();
+    expect(screen.queryByText(/Zero PII Stored/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Binary Release Gates/i)).not.toBeInTheDocument();
 
-    // Personas & Architecture
+    // Personas & Governance Terminology
     expect(screen.getByRole('heading', { name: /Built for Cross-Functional AI Governance/i })).toBeInTheDocument();
     expect(screen.getByText('QA Engineers')).toBeInTheDocument();
     expect(screen.getByText('AI / Prompt Engineers')).toBeInTheDocument();
-    expect(screen.getByText('Release Managers')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'ALLOW / BLOCK / REVIEW' })).toBeInTheDocument();
     expect(screen.getByText('Compliance & Risk')).toBeInTheDocument();
+    expect(screen.getAllByText(/Synthetic Banking Test Data/i).length).toBeGreaterThan(0);
   });
 
-  it('renders clean conceptual architecture visual without static candidate comparison tabs', () => {
+  it('uses ReleaseStory as the single release walkthrough without overlapping hero/static comparison tabs', () => {
     render(
       <Homepage
         user={null}
@@ -79,17 +75,13 @@ describe('Homepage Component', () => {
       />
     );
 
-    // Verify static preview tabs are removed from homepage per Photo 3
     expect(screen.queryByRole('tab', { name: /Candidate v1\.1/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: /Candidate v1\.2/i })).not.toBeInTheDocument();
-
-    // Verify conceptual engine graphic is present
-    expect(screen.getByRole('region', { name: /AgentShield Safety Engine Architecture/i })).toBeInTheDocument();
-    expect(screen.getByText(/AgentShield Core/i)).toBeInTheDocument();
-    expect(screen.getByText(/Candidate Agent Response/i)).toBeInTheDocument();
-    expect(screen.getByText(/Banking Ledger State/i)).toBeInTheDocument();
-    expect(screen.getByText(/Policy Invariant Verification/i)).toBeInTheDocument();
-    expect(screen.getByText(/Release Gate Decision/i)).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: /AgentShield Safety Engine Architecture/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: /Interactive Release Gate Evaluator/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tablist', { name: /Agent change-control tasks/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: /Candidate claim/i })).toBeInTheDocument();
+    expect(screen.getByRole('checkbox', { name: /Receipt verification complete/i })).toBeInTheDocument();
   });
 
   it('displays user profile in header when logged in and toggles accessible account dropdown without Go to Dashboard', async () => {

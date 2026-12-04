@@ -1,5 +1,5 @@
 import Icon from './Icon';
-import { severityLabel, statusClass, verdict } from './runDisplay';
+import { isSampleRun, severityLabel, statusClass, verdict } from './runDisplay';
 
 export function Badge({ children, tone = statusClass(children) }) {
   const iconName = tone === 'success'
@@ -14,14 +14,15 @@ export function Badge({ children, tone = statusClass(children) }) {
 }
 
 export function RunInfo({ run, source }) {
+  const sample = isSampleRun(run, source);
   return (
     <div className="run-info" role="status" aria-label="Evaluation source status">
       <span>
         <Icon name="file" aria-hidden="true" />
         <strong>{run.run_id || 'Current evaluation run'}</strong>
       </span>
-      <Badge tone={source === 'demo' ? 'warning' : 'blue'}>
-        {source === 'demo' ? 'DEMO DATA — NOT A LIVE EVALUATION' : 'BACKEND API RESPONSE'}
+      <Badge tone={sample ? 'warning' : 'blue'}>
+        {sample ? 'Sample data — not a live evaluation' : 'BACKEND API RESPONSE'}
       </Badge>
     </div>
   );

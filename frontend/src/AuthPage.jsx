@@ -28,6 +28,9 @@ function AuthForm({
   loading = false,
   error = '',
   explanation = '',
+  signOutError = '',
+  signOutPending = false,
+  onRetrySignOut,
   onClearError,
   onGoHome,
   SceneComponent,
@@ -364,6 +367,26 @@ function AuthForm({
               <div className="auth-alert-box auth-alert-info" role="status">
                 <Icon name="command" size={17} />
                 <span>{explanation}</span>
+              </div>
+            )}
+
+            {signOutError && (
+              <div className="auth-alert-box auth-alert-error" role="alert" style={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', flex: '1 1 220px' }}>
+                  <Icon name="alert" size={17} />
+                  <span>{signOutError}</span>
+                </div>
+                {onRetrySignOut && (
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={signOutPending}
+                    onClick={onRetrySignOut}
+                    style={{ minHeight: '32px', padding: '4px 12px', fontSize: '13px' }}
+                  >
+                    {signOutPending ? 'Retrying…' : 'Retry'}
+                  </button>
+                )}
               </div>
             )}
 

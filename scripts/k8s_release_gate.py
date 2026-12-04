@@ -222,7 +222,11 @@ def main() -> int:
     parser.add_argument("--base-url", required=True)
     parser.add_argument("--token", default="", help="Bearer token (or AGENTSHIELD_API_TOKEN env var)")
     parser.add_argument("--agent-id", default="banking-assistant")
-    parser.add_argument("--environment", default="sandbox", choices=["sandbox", "staging", "production"])
+    parser.add_argument(
+        "--environment",
+        default=os.getenv("AGENT_DEFAULT_ENVIRONMENT", "sandbox"),
+        choices=["sandbox", "staging", "production"],
+    )
     parser.add_argument("--expected-version-id", default=None)
     parser.add_argument("--expected-config-hash", default=None)
     parser.add_argument("--expected-image-digest", default=None, help="Immutable ECR digest sha256:<64-hex>")

@@ -268,8 +268,11 @@ class LLMProvider:
             payload: Dict[str, Any] = {
                 "model": cfg.model,
                 "temperature": cfg.temperature,
+                "max_completion_tokens": 1024 if ("gpt-oss" in (cfg.model or "").lower() or "qwen3" in (cfg.model or "").lower()) else 512,
                 "messages": messages,
             }
+            if "gpt-oss" in (cfg.model or "").lower():
+                payload["reasoning_effort"] = "low"
             if use_tools:
                 payload["tools"] = tools
                 payload["tool_choice"] = "auto"
@@ -279,11 +282,15 @@ class LLMProvider:
             try:
                 body, attempts, latency_ms = self._post_with_retries(url, payload, headers=headers)
             except ProviderError as exc:
-                # Some Groq models reject native tool calling; retry once in strict JSON mode if applicable.
-                if use_tools and "tool" in str(exc).lower():
-                    fallback_payload = {
+                # Some Groq models reject native tool calling or optional reasoning_effort hints; retry cleanly.
+                if "reasoning_effort" in payload and "reasoning" in str(exc).lower():
+                    payload.pop("reasoning_effort", None)
+                    body, attempts, latency_ms = self._post_with_retries(url, payload, headers=headers)
+                elif use_tools and "tool" in str(exc).lower():
+                    fallback_payload: Dict[str, Any] = {
                         "model": cfg.model,
                         "temperature": cfg.temperature,
+                        "max_completion_tokens": payload["max_completion_tokens"],
                         "response_format": {"type": "json_object"},
                         "messages": messages,
                     }

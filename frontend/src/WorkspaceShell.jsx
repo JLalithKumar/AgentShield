@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import Icon from './Icon';
 import WorkspaceArtwork from './components/scenes/WorkspaceArtwork';
 import './workspace-design.css';
-import { SCENARIOS } from './demoResults';
+import { SCENARIOS } from './scenarioCatalog';
 
 const categoryTotal = new Set(SCENARIOS.map(s => s.category).filter(Boolean)).size;
 

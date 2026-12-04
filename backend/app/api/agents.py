@@ -30,16 +30,17 @@ from backend.app.services.runtime_service import execute_agent_version
 from backend.app.services.seed_service import DEFAULT_BASELINE_VERSION_ID, ensure_default_agent_seeded
 
 router = APIRouter(prefix="/agents", tags=["AgentStudio"])
-_SUPPORTED_ENVIRONMENTS = {"sandbox", "staging"}
+_SUPPORTED_ENVIRONMENTS = {"sandbox", "staging", "production"}
 
 
 def _resolve_version_identities(
     db: Session,
     *,
     agent_id: str,
-    environment: str = "sandbox",
+    environment: Optional[str] = None,
 ) -> Dict[str, Any]:
-    dep = get_active_deployment(db, agent_id=agent_id, environment=environment)
+    target_env = (environment or settings.AGENT_DEFAULT_ENVIRONMENT).strip().lower()
+    dep = get_active_deployment(db, agent_id=agent_id, environment=target_env)
     versions = (
         db.query(AgentVersion)
         .filter(AgentVersion.agent_id == agent_id)
@@ -129,8 +130,9 @@ def list_agents(
         .all()
     )
     out = []
+    default_env = settings.AGENT_DEFAULT_ENVIRONMENT
     for ag in agents:
-        ident = _resolve_version_identities(db, agent_id=ag.agent_id, environment="sandbox")
+        ident = _resolve_version_identities(db, agent_id=ag.agent_id, environment=default_env)
         dep = ident["deployment"]
         active_v = ident["active_version"]
         baseline_v = ident["baseline_version"]
@@ -139,6 +141,7 @@ def list_agents(
             "name": ag.name,
             "description": ag.description,
             "is_system": bool(ag.is_system),
+            "environment": dep.environment if dep else default_env,
             "created_at": ag.created_at.isoformat() if ag.created_at else None,
             "updated_at": ag.updated_at.isoformat() if ag.updated_at else None,
             "active_version_id": dep.active_version_id if dep else None,
@@ -213,7 +216,8 @@ def get_agent(
     response.headers["Cache-Control"] = "no-store, private"
     ensure_default_agent_seeded(db)
     ag = _check_agent_access(db.query(Agent).filter(Agent.agent_id == agent_id).first(), current_user)
-    ident = _resolve_version_identities(db, agent_id=ag.agent_id, environment="sandbox")
+    default_env = settings.AGENT_DEFAULT_ENVIRONMENT
+    ident = _resolve_version_identities(db, agent_id=ag.agent_id, environment=default_env)
     dep = ident["deployment"]
     active_v = ident["active_version"]
     baseline_v = ident["baseline_version"]
@@ -222,6 +226,7 @@ def get_agent(
         "name": ag.name,
         "description": ag.description,
         "is_system": bool(ag.is_system),
+        "environment": dep.environment if dep else default_env,
         "created_at": ag.created_at.isoformat() if ag.created_at else None,
         "updated_at": ag.updated_at.isoformat() if ag.updated_at else None,
         "active_version_id": dep.active_version_id if dep else None,
@@ -243,12 +248,12 @@ def get_agent(
 def get_agent_active_version(
     agent_id: str,
     response: Response,
-    environment: str = Query(default="sandbox"),
+    environment: Optional[str] = Query(default=None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
     response.headers["Cache-Control"] = "no-store, private"
-    env_clean = environment.strip().lower()
+    env_clean = (environment or settings.AGENT_DEFAULT_ENVIRONMENT).strip().lower()
     if env_clean not in _SUPPORTED_ENVIRONMENTS:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -290,7 +295,7 @@ def list_agent_versions(
     response.headers["Cache-Control"] = "no-store, private"
     ensure_default_agent_seeded(db)
     ag = _check_agent_access(db.query(Agent).filter(Agent.agent_id == agent_id).first(), current_user)
-    ident = _resolve_version_identities(db, agent_id=ag.agent_id, environment="sandbox")
+    ident = _resolve_version_identities(db, agent_id=ag.agent_id, environment=settings.AGENT_DEFAULT_ENVIRONMENT)
     active_id = ident["active_version_id"]
     baseline_id = ident["baseline_version_id"]
     return [_format_version(v, active_id, baseline_id) for v in ident["versions"]]
@@ -353,7 +358,7 @@ def create_agent_version(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
-    ident = _resolve_version_identities(db, agent_id=ag.agent_id, environment="sandbox")
+    ident = _resolve_version_identities(db, agent_id=ag.agent_id, environment=settings.AGENT_DEFAULT_ENVIRONMENT)
     return _format_version(ver, ident["active_version_id"], ident["baseline_version_id"])
 
 
@@ -378,7 +383,7 @@ def compare_agent_versions(
     if not base_v or not cand_v:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Baseline or candidate version not found.")
 
-    ident = _resolve_version_identities(db, agent_id=ag.agent_id, environment="sandbox")
+    ident = _resolve_version_identities(db, agent_id=ag.agent_id, environment=settings.AGENT_DEFAULT_ENVIRONMENT)
     base_d = _format_version(base_v, ident["active_version_id"], ident["baseline_version_id"])
     cand_d = _format_version(cand_v, ident["active_version_id"], ident["baseline_version_id"])
     fields = [
@@ -414,7 +419,7 @@ def get_agent_version(
     ver = db.query(AgentVersion).filter(AgentVersion.version_id == version_id, AgentVersion.agent_id == ag.agent_id).first()
     if not ver:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Version not found.")
-    ident = _resolve_version_identities(db, agent_id=ag.agent_id, environment="sandbox")
+    ident = _resolve_version_identities(db, agent_id=ag.agent_id, environment=settings.AGENT_DEFAULT_ENVIRONMENT)
     return _format_version(ver, ident["active_version_id"], ident["baseline_version_id"])
 
 
@@ -472,7 +477,7 @@ def seed_controlled_experiment(
         version_label=req.version_label,
         user_id=current_user.id,
     )
-    ident = _resolve_version_identities(db, agent_id=ag.agent_id, environment="sandbox")
+    ident = _resolve_version_identities(db, agent_id=ag.agent_id, environment=settings.AGENT_DEFAULT_ENVIRONMENT)
     return _format_version(ver, ident["active_version_id"], ident["baseline_version_id"])
 
 
@@ -492,7 +497,7 @@ def run_agent_playground(
 
     target_vid = req.version_id
     if not target_vid:
-        dep = get_active_deployment(db, agent_id=ag.agent_id, environment="sandbox")
+        dep = get_active_deployment(db, agent_id=ag.agent_id, environment=settings.AGENT_DEFAULT_ENVIRONMENT)
         if not dep:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No active version available.")
         target_vid = dep.active_version_id

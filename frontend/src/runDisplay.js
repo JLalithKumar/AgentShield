@@ -113,3 +113,9 @@ export function verdict(row) {
 export function firstScenario(run) {
   return (run.results.find(row => row.passed === false) || run.results[0])?.scenario_id ?? null;
 }
+
+export function isSampleRun(run, source = null) {
+  if (source === 'sample' || source === 'demo') return true;
+  if (!run || typeof run !== 'object') return false;
+  return run.run_provenance === 'sample_preview' || run.is_sample === true;
+}

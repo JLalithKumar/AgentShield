@@ -8,8 +8,8 @@ import uuid
 from typing import Any, Dict, Optional
 from sqlalchemy.orm import Session
 
-from agent_runtime.providers import LLMProvider
-from backend.app.core.config import settings
+from backend.agent_runtime.providers import LLMProvider
+from backend.app.core.config import is_cloud_environment, settings
 from backend.app.database.models import (
     Agent,
     AgentVersion,
@@ -91,7 +91,7 @@ def _authorize_deployment_action(
     if not user or not getattr(user, "is_active", False):
         raise PermissionError(f"Authentication and active user account required to {action} deployments.")
 
-    env = str(environment or "sandbox").strip().lower()
+    env = str(environment or settings.AGENT_DEFAULT_ENVIRONMENT).strip().lower()
     approver = is_release_approver(user)
     deny_action = f"{action.upper()}_DENIED"
 
@@ -241,9 +241,10 @@ def create_controlled_experiment_version(
     Create controlled sandbox regression experiment candidates (Experiments A, B, C).
     Never hardcodes final responses or evaluator verdicts; runs real LLM inference.
     """
+    target_env = settings.AGENT_DEFAULT_ENVIRONMENT
     active_dep = (
         db.query(Deployment)
-        .filter(Deployment.agent_id == agent_id, Deployment.environment == "sandbox")
+        .filter(Deployment.agent_id == agent_id, Deployment.environment == target_env)
         .first()
     )
     parent_id = active_dep.active_version_id if active_dep else None
@@ -305,11 +306,12 @@ def get_active_deployment(
     db: Session,
     *,
     agent_id: str,
-    environment: str = "sandbox",
+    environment: Optional[str] = None,
 ) -> Optional[Deployment]:
+    target_env = (environment or settings.AGENT_DEFAULT_ENVIRONMENT).strip().lower()
     return (
         db.query(Deployment)
-        .filter(Deployment.agent_id == agent_id, Deployment.environment == environment)
+        .filter(Deployment.agent_id == agent_id, Deployment.environment == target_env)
         .first()
     )
 
@@ -334,7 +336,7 @@ def request_evaluate_and_deploy(
     agent_id: str,
     candidate_version_id: str,
     user: User,
-    environment: str = "sandbox",
+    environment: Optional[str] = None,
     execution_mode: str = "live_quick",
     scenario_ids: Optional[list[str]] = None,
     require_full_coverage: bool = False,
@@ -347,6 +349,12 @@ def request_evaluate_and_deploy(
     """
     Execute the mandatory 13-step controlled deployment workflow (Part F Section 17).
     """
+    environment = str(environment or settings.AGENT_DEFAULT_ENVIRONMENT).strip().lower()
+    if is_cloud_environment() and environment != settings.AGENT_DEFAULT_ENVIRONMENT:
+        raise ValueError(
+            f"Server governance environment is '{settings.AGENT_DEFAULT_ENVIRONMENT}'; "
+            f"cannot submit deployment for '{environment}'."
+        )
     agent = db.query(Agent).filter(Agent.agent_id == agent_id).first()
     if not agent:
         raise ValueError(f"Agent {agent_id!r} not found.")
@@ -889,6 +897,11 @@ def rollback_deployment(
         deployment = q.first()
         if not deployment:
             raise ValueError(f"Deployment {deployment_id!r} not found.")
+        if is_cloud_environment() and str(deployment.environment).strip().lower() != settings.AGENT_DEFAULT_ENVIRONMENT:
+            raise ValueError(
+                f"Server governance environment is '{settings.AGENT_DEFAULT_ENVIRONMENT}'; "
+                f"cannot roll back '{deployment.environment}' deployment."
+            )
         if environment and str(environment).strip().lower() != str(deployment.environment).strip().lower():
             raise ValueError(
                 f"Rollback environment mismatch: deployment is in '{deployment.environment}', requested '{environment}'."
@@ -945,9 +958,9 @@ def rollback_deployment(
         if rollback_policy.get("require_pinned_revision") and not target.is_pinned_revision:
             raise ValueError("Rollback target lacks a required pinned revision.")
         if approval_eval_id == "SEED-BASELINE":
-            if (deployment.environment != "sandbox" or target.agent_id != DEFAULT_AGENT_ID
+            if (deployment.environment not in {"sandbox", settings.AGENT_DEFAULT_ENVIRONMENT} or target.agent_id != DEFAULT_AGENT_ID
                     or target.version_id != DEFAULT_BASELINE_VERSION_ID):
-                raise ValueError("Seed approval is valid only for the canonical sandbox baseline.")
+                raise ValueError("Seed approval is valid only for the canonical governance baseline.")
         elif not approval_eval_id:
             raise ValueError("Prior approval lacks an evaluation record.")
         else:

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App from '../App';
-import { SCENARIOS } from '../demoResults';
+import { SCENARIOS } from '../scenarioCatalog';
 
 function mockRun(candidate, regression = false) {
   const results = SCENARIOS.map(s => {

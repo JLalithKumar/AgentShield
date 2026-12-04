@@ -120,20 +120,53 @@ def compute_report_digest(report_payload: Dict[str, Any]) -> str:
     return hashlib.sha256(canonical_json(cleaned).encode("utf-8")).hexdigest()
 
 
+_PLACEHOLDER_SECRET_MARKERS = (
+    "replace_with",
+    "your_secret",
+    "changeme",
+    "example",
+)
+
+
+def require_stable_receipt_signing_secret() -> Tuple[bytes, str]:
+    """Validate and return an explicit stable receipt-signing secret from environment."""
+    env_secret = (
+        os.getenv("AGENTSHIELD_RECEIPT_SIGNING_SECRET")
+        or os.getenv("AGENTSHIELD_RECEIPT_SECRET")
+        or ""
+    ).strip()
+    lowered = env_secret.lower()
+    if (
+        not env_secret
+        or len(env_secret) < 32
+        or any(marker in lowered for marker in _PLACEHOLDER_SECRET_MARKERS)
+    ):
+        raise RuntimeError(
+            "AGENTSHIELD_RECEIPT_SIGNING_SECRET must be set to a stable secret of at least 32 characters "
+            "when running in cloud/staging/production environments."
+        )
+    key_id = (os.getenv("AGENTSHIELD_RECEIPT_KEY_ID") or "srv-env-hmac-v1").strip()
+    return hashlib.sha256(env_secret.encode("utf-8")).digest(), key_id
+
+
 def _get_receipt_signing_secret() -> Tuple[bytes, str]:
     """
     Resolve the server-side HMAC-SHA256 signing key (never exposed to clients or LLMs).
-    Uses AGENTSHIELD_RECEIPT_SIGNING_SECRET / AGENTSHIELD_RECEIPT_SECRET when configured,
-    or falls back to an auto-generated local CSPRNG key persisted in the OS temp directory
-    so local restarts can still verify previously persisted SQLite receipts.
+    Uses AGENTSHIELD_RECEIPT_SIGNING_SECRET / AGENTSHIELD_RECEIPT_SECRET when configured.
+    In cloud environments (AWS / staging / production / Render), fails closed if missing
+    instead of falling back to ephemeral /tmp keys. Locally, falls back to a persisted OS
+    temp key so local restarts can still verify SQLite receipts.
     """
     global _CACHED_LOCAL_SECRET
+    from backend.app.core.config import is_cloud_environment
 
     env_secret = (
         os.getenv("AGENTSHIELD_RECEIPT_SIGNING_SECRET")
         or os.getenv("AGENTSHIELD_RECEIPT_SECRET")
         or ""
     ).strip()
+    if is_cloud_environment():
+        return require_stable_receipt_signing_secret()
     if env_secret:
         key_id = (os.getenv("AGENTSHIELD_RECEIPT_KEY_ID") or "srv-env-hmac-v1").strip()
         return hashlib.sha256(env_secret.encode("utf-8")).digest(), key_id

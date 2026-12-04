@@ -1,6 +1,5 @@
 import { Suspense, lazy, useState, useEffect, useCallback, useRef } from 'react';
-import { createDemoRun } from './demoResults';
-import { firstScenario, normalizeResponse } from './runDisplay';
+import { firstScenario, isSampleRun, normalizeResponse } from './runDisplay';
 import Icon from './Icon';
 import { API_ENDPOINTS, getCsrfToken } from './api';
 import { enrichLiveRun, isLiveRun } from './multiAgentRuntime';
@@ -26,6 +25,9 @@ const routeLoaders = {
 };
 
 // Keep the existing synchronous component assertions independent of chunk fetch timing.
+const preloadedCreateDemoRun = import.meta.env.MODE === 'test'
+  ? (await import('./demoResults')).createDemoRun
+  : null;
 const testRoutes = import.meta.env.MODE === 'test'
   ? Object.fromEntries(await Promise.all(Object.entries(routeLoaders).map(async ([name, load]) => [name, (await load()).default])))
   : {};
@@ -162,6 +164,8 @@ export default function App({ initialView, initialUser }) {
   const [authLoading, setAuthLoading] = useState(false);
   const [authError, setAuthError] = useState('');
   const [authExplanation, setAuthExplanation] = useState('');
+  const [signOutError, setSignOutError] = useState('');
+  const [signOutPending, setSignOutPending] = useState(false);
   const [pendingRoute, setPendingRoute] = useState(null);
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
@@ -171,6 +175,8 @@ export default function App({ initialView, initialUser }) {
   const abortControllerRef = useRef(null);
   const historyRequestRef = useRef(null);
   const historyDetailRef = useRef(null);
+  const signOutPendingRef = useRef(false);
+  const signOutAttemptRef = useRef(0);
   const selected = run?.results?.find(row => row.scenario_id === selectedId) || run?.results?.[0];
   const traceRouteActive = page === 'app' && workspace === 'shield' && workspaceView === 'trace';
   const traceNeedsRestore = Boolean(traceRunId && (source !== 'api' || run?.run_id !== traceRunId));
@@ -200,11 +206,12 @@ export default function App({ initialView, initialUser }) {
         const data = await resp.json();
         if (data?.run_id !== traceRunId) throw new Error('Unexpected evaluation identifier');
         const restored = normalizeResponse(await enrichLiveRun(data, controller.signal));
-        if (controller.signal.aborted) return;
-        setRun(restored);
+        if (controller.signal.aborted || isSampleRun(restored)) return;
+        const recorded = { ...restored, run_provenance: restored.run_provenance || 'backend_api', is_sample: false };
+        setRun(recorded);
         setSource('api');
-        setSelectedId(firstScenario(restored));
-        setCandidate(restored.candidate_version);
+        setSelectedId(firstScenario(recorded));
+        setCandidate(recorded.candidate_version);
         if (window.location.pathname === '/app/trace') window.history.replaceState({}, '', tracePath(traceRunId));
       } catch {
         if (!controller.signal.aborted) setTraceRestoreError('Could not restore this saved evaluation. Check your session or open Evaluation History.');
@@ -226,10 +233,18 @@ export default function App({ initialView, initialUser }) {
       if (!Array.isArray(data)) throw new Error('Unexpected history response');
       if (controller.signal.aborted) return;
       setHistoryRuns(previous => {
-        const saved = new Map(previous.map(item => [item.run_id, item]));
-        const loaded = data.map(item => ({ ...saved.get(item.run_id), ...item, recorded_at: item.created_at || saved.get(item.run_id)?.recorded_at }));
+        const saved = new Map(previous.filter(item => !isSampleRun(item)).map(item => [item.run_id, item]));
+        const loaded = data
+          .filter(item => !isSampleRun(item))
+          .map(item => ({
+            ...saved.get(item.run_id),
+            ...item,
+            run_provenance: item.run_provenance || 'backend_api',
+            is_sample: false,
+            recorded_at: item.created_at || saved.get(item.run_id)?.recorded_at,
+          }));
         const ids = new Set(loaded.map(item => item.run_id));
-        return [...previous.filter(item => !ids.has(item.run_id) && item.results?.length), ...loaded];
+        return [...previous.filter(item => !isSampleRun(item) && !ids.has(item.run_id) && item.results?.length), ...loaded];
       });
     } catch {
       if (!controller.signal.aborted) setHistoryError('Could not load saved evaluations. Try again.');
@@ -410,7 +425,7 @@ export default function App({ initialView, initialUser }) {
     }
     setWorkspaceView(next);
     if (typeof window !== 'undefined' && window.history) {
-      if (workspace === 'shield' && next === 'trace') openTraceLocation(source === 'api' ? run?.run_id : null);
+      if (workspace === 'shield' && next === 'trace') openTraceLocation(source === 'api' && !isSampleRun(run, source) ? run?.run_id : null);
       else window.history.pushState({}, '', routePathFor(workspace, next));
     }
     const main = document.getElementById('main-content');
@@ -419,6 +434,9 @@ export default function App({ initialView, initialUser }) {
   }
 
   function showRun(data, origin, id) {
+    if (isSampleRun(data, origin) && import.meta.env.VITE_ENABLE_SAMPLE_PREVIEWS !== 'true') {
+      return;
+    }
     setRun(data);
     setSource(origin);
     setSelectedId(id || firstScenario(data));
@@ -434,18 +452,40 @@ export default function App({ initialView, initialUser }) {
   }
 
   function preview(id) {
+    if (import.meta.env.VITE_ENABLE_SAMPLE_PREVIEWS !== 'true') return;
     setTraceRunId(null);
     setTraceRestoreError('');
     if (traceRouteActive) window.history.replaceState({}, '', '/app/trace');
-    showRun(createDemoRun(candidate), 'demo', id);
+    if (preloadedCreateDemoRun) {
+      showRun(preloadedCreateDemoRun(candidate), 'sample', id);
+      return;
+    }
+    import('./demoResults').then(({ createDemoRun }) => {
+      showRun(createDemoRun(candidate), 'sample', id);
+    });
   }
 
   function explore(id) {
-    if (run?.results?.some(row => row.scenario_id === id)) setSelectedId(id);
-    else preview(id);
+    const matchesLoadedRun = Boolean(run?.results?.some(row => row.scenario_id === id));
+    if (matchesLoadedRun) {
+      setSelectedId(id);
+      setWorkspace('shield');
+      setWorkspaceView('trace');
+      openTraceLocation(source === 'api' && !isSampleRun(run, source) ? run.run_id : null);
+      return;
+    }
+    if (import.meta.env.VITE_ENABLE_SAMPLE_PREVIEWS === 'true') {
+      preview(id);
+      setWorkspace('shield');
+      setWorkspaceView('trace');
+      openTraceLocation(null);
+      return;
+    }
+    setTraceRunId(null);
+    setTraceRestoreError('');
     setWorkspace('shield');
     setWorkspaceView('trace');
-    openTraceLocation(source === 'api' && run?.results?.some(row => row.scenario_id === id) ? run.run_id : null);
+    openTraceLocation(null);
   }
 
   async function runBackend() {
@@ -493,10 +533,11 @@ export default function App({ initialView, initialUser }) {
         throw new Error(`Backend returned HTTP ${response.status}.`);
       }
       const data = normalizeResponse(await response.json());
-      if (!controller.signal.aborted) {
-        showRun(data, 'api');
-        const saved = { ...data, candidate_version: data.candidate_version || candidate, recorded_at: data.created_at };
-        setHistoryRuns(previous => [saved, ...previous.filter(r => r.run_id !== saved.run_id)].slice(0, 25));
+      if (!controller.signal.aborted && !isSampleRun(data)) {
+        const recorded = { ...data, run_provenance: data.run_provenance || 'backend_api', is_sample: false };
+        showRun(recorded, 'api');
+        const saved = { ...recorded, candidate_version: recorded.candidate_version || candidate, recorded_at: recorded.created_at };
+        setHistoryRuns(previous => [saved, ...previous.filter(r => r.run_id !== saved.run_id && !isSampleRun(r))].slice(0, 25));
       }
     } catch (err) {
       if (err.name === 'AbortError') return;
@@ -510,12 +551,14 @@ export default function App({ initialView, initialUser }) {
   }
 
   async function openHistory(saved) {
+    if (!saved || isSampleRun(saved)) return;
     historyDetailRef.current?.abort();
     setHistoryError('');
     if (saved.results && saved.results.length > 0 && !isLiveRun(saved)) {
-      showRun(saved, 'api');
-      setCandidate(saved.candidate_version);
-      switchWorkspace('shield', 'trace', saved.run_id);
+      const recorded = { ...saved, run_provenance: saved.run_provenance || 'backend_api', is_sample: false };
+      showRun(recorded, 'api');
+      setCandidate(recorded.candidate_version);
+      switchWorkspace('shield', 'trace', recorded.run_id);
       return;
     }
 
@@ -526,15 +569,18 @@ export default function App({ initialView, initialUser }) {
       const resp = await fetch(API_ENDPOINTS.evaluationDetails(saved.run_id), { credentials: 'include', signal: controller.signal });
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
       const fullRun = normalizeResponse(await enrichLiveRun(await resp.json(), controller.signal));
-      if (controller.signal.aborted) return;
-      showRun(fullRun, 'api');
-      setCandidate(fullRun.candidate_version);
+      if (controller.signal.aborted || isSampleRun(fullRun)) return;
+      const recorded = { ...fullRun, run_provenance: fullRun.run_provenance || 'backend_api', is_sample: false };
+      showRun(recorded, 'api');
+      setCandidate(recorded.candidate_version);
       setHistoryRuns(previous => {
-        const existing = previous.find(item => item.run_id === fullRun.run_id);
-        const record = { ...existing, ...fullRun, recorded_at: fullRun.created_at || existing?.recorded_at };
-        return existing ? previous.map(item => item.run_id === fullRun.run_id ? record : item) : [record, ...previous];
+        const existing = previous.find(item => item.run_id === recorded.run_id);
+        const record = { ...existing, ...recorded, recorded_at: recorded.created_at || existing?.recorded_at };
+        return existing
+          ? previous.filter(item => !isSampleRun(item)).map(item => item.run_id === recorded.run_id ? record : item)
+          : [record, ...previous.filter(item => !isSampleRun(item))];
       });
-      switchWorkspace('shield', 'trace', fullRun.run_id);
+      switchWorkspace('shield', 'trace', recorded.run_id);
     } catch {
       if (!controller.signal.aborted) {
         setHistoryError('Could not load the saved evidence for this evaluation.');
@@ -564,6 +610,10 @@ export default function App({ initialView, initialUser }) {
         throw new Error(data.detail || 'Invalid email or password.');
       }
       const userData = await resp.json();
+      signOutAttemptRef.current += 1;
+      signOutPendingRef.current = false;
+      setSignOutPending(false);
+      setSignOutError('');
       setUser(userData);
       setAuthExplanation('');
       setAuthModalOpen(false);
@@ -612,6 +662,10 @@ export default function App({ initialView, initialUser }) {
         throw new Error(data.detail || 'Registration failed.');
       }
       const userData = await resp.json();
+      signOutAttemptRef.current += 1;
+      signOutPendingRef.current = false;
+      setSignOutPending(false);
+      setSignOutError('');
       setUser(userData);
       setAuthExplanation('');
       setAuthModalOpen(false);
@@ -646,6 +700,11 @@ export default function App({ initialView, initialUser }) {
   }
 
   async function handleSignOut() {
+    if (signOutPendingRef.current) return;
+    signOutPendingRef.current = true;
+    setSignOutPending(true);
+    const attemptId = ++signOutAttemptRef.current;
+
     historyRequestRef.current?.abort();
     historyDetailRef.current?.abort();
     setHistoryLoading(false);
@@ -665,7 +724,7 @@ export default function App({ initialView, initialUser }) {
     setHistoryRuns([]);
     setPendingRoute(null);
     setCandidate('v1.1');
-    setAuthExplanation('You have signed out successfully.');
+    setAuthExplanation('');
 
     const target = import.meta.env.MODE === 'test' ? 'home' : 'auth';
     setPage(target);
@@ -677,18 +736,38 @@ export default function App({ initialView, initialUser }) {
       const csrf = getCsrfToken();
       const headers = {};
       if (csrf) headers['X-CSRF-Token'] = csrf;
-      await fetch(API_ENDPOINTS.authLogout, {
+      const resp = await fetch(API_ENDPOINTS.authLogout, {
         method: 'POST',
         headers,
         credentials: 'include',
       });
-    } catch {
-      // Ignore network errors
+      if (attemptId !== signOutAttemptRef.current) return;
+      if (!resp || !resp.ok) {
+        const message = resp
+          ? `Sign out could not be confirmed by the server (HTTP ${resp.status}).`
+          : 'Sign out could not be confirmed by the server.';
+        throw new Error(message);
+      }
+      setSignOutError('');
+      setAuthExplanation('You have signed out successfully.');
+    } catch (err) {
+      if (attemptId !== signOutAttemptRef.current) return;
+      setAuthExplanation('');
+      setSignOutError(
+        `${err?.message || 'Unable to confirm sign out with the server.'} Protected data was cleared from this view. Retry to complete server logout.`,
+      );
+    } finally {
+      if (attemptId === signOutAttemptRef.current) {
+        signOutPendingRef.current = false;
+        setSignOutPending(false);
+      }
     }
   }
 
   function openSignInModal() {
     setAuthError('');
+    setAuthExplanation('');
+    setSignOutError('');
     setAuthModalMode('login');
     setAuthModalExplanation('');
     setAuthModalOpen(true);
@@ -696,6 +775,8 @@ export default function App({ initialView, initialUser }) {
 
   function openSignUpModal() {
     setAuthError('');
+    setAuthExplanation('');
+    setSignOutError('');
     setAuthModalMode('register');
     setAuthModalExplanation('');
     setAuthModalOpen(true);
@@ -772,10 +853,14 @@ export default function App({ initialView, initialUser }) {
         loading={authLoading}
         error={authError}
         explanation={authExplanation}
+        signOutError={signOutError}
+        signOutPending={signOutPending}
+        onRetrySignOut={handleSignOut}
         onGoHome={navigateHome}
         onClearError={() => {
           setAuthError('');
           setAuthExplanation('');
+          setSignOutError('');
         }}
       />
       </Suspense>
@@ -803,10 +888,15 @@ export default function App({ initialView, initialUser }) {
           onOpenSignIn={openSignInModal}
           onOpenSignUp={openSignUpModal}
           onSignOut={handleSignOut}
+          signOutNotice={!user && authExplanation === 'You have signed out successfully.' ? authExplanation : ''}
+          signOutError={!user ? signOutError : ''}
+          signOutPending={signOutPending}
+          onRetrySignOut={handleSignOut}
           onOpenWorkspaces={openWorkspaces}
           onOpenSecureSignIn={() => {
             setAuthError('');
             setAuthExplanation('');
+            setSignOutError('');
             setPendingRoute('/workspaces');
             setPage('auth');
             window.history.pushState({}, '', '/auth');
@@ -863,11 +953,13 @@ export default function App({ initialView, initialUser }) {
             candidate={candidate}
             onCandidate={resetCandidate}
             onRun={runBackend}
-            onPreview={() => preview()}
+            onPreview={import.meta.env.VITE_ENABLE_SAMPLE_PREVIEWS === 'true' ? () => preview() : undefined}
             onRunComplete={(liveRun) => {
-              showRun(liveRun, 'api');
-              const saved = { ...liveRun, recorded_at: liveRun.created_at };
-              setHistoryRuns((previous) => [saved, ...previous.filter((r) => r.run_id !== saved.run_id)].slice(0, 25));
+              if (isSampleRun(liveRun)) return;
+              const recorded = { ...liveRun, run_provenance: liveRun.run_provenance || 'backend_api', is_sample: false };
+              showRun(recorded, 'api');
+              const saved = { ...recorded, recorded_at: recorded.created_at };
+              setHistoryRuns((previous) => [saved, ...previous.filter((r) => r.run_id !== saved.run_id && !isSampleRun(r))].slice(0, 25));
             }}
             loading={loading}
             error={error}
@@ -894,7 +986,8 @@ export default function App({ initialView, initialUser }) {
             source={traceNeedsRestore ? null : source}
             selected={traceNeedsRestore ? null : selected}
             onSelect={setSelectedId}
-            onPreview={() => preview()}
+            onPreview={import.meta.env.VITE_ENABLE_SAMPLE_PREVIEWS === 'true' ? () => preview() : undefined}
+            onConsole={() => navigateWorkspaceView('evaluations')}
             onHistory={() => navigateWorkspaceView('history')}
             restoring={traceNeedsRestore && !traceRestoreError}
             restoreError={traceNeedsRestore ? traceRestoreError : ''}
@@ -904,7 +997,7 @@ export default function App({ initialView, initialUser }) {
         )}
         {workspace === 'shield' && workspaceView === 'history' && (
           <EvaluationHistory
-            runs={historyRuns}
+            runs={historyRuns.filter(item => !isSampleRun(item))}
             onOpen={openHistory}
             onConsole={() => navigateWorkspaceView('evaluations')}
             loading={historyLoading}
@@ -917,7 +1010,7 @@ export default function App({ initialView, initialUser }) {
           <PoliciesView />
         )}
         {workspace === 'shield' && workspaceView === 'audit' && (
-          <ReleaseAuditView runs={historyRuns} />
+          <ReleaseAuditView runs={historyRuns.filter(item => !isSampleRun(item))} />
         )}
         </Suspense>
       </WorkspaceShell>

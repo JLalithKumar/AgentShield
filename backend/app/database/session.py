@@ -1,11 +1,15 @@
 import logging
+import os
+from pathlib import Path
+from typing import Tuple
+from urllib.parse import parse_qs, urlparse
 from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import declarative_base, sessionmaker
-from backend.app.core.config import settings
+from backend.app.core.config import is_cloud_environment, settings
 
 logger = logging.getLogger(__name__)
 
-# Handle SQLite vs PostgreSQL / Neon settings
+# Handle SQLite vs PostgreSQL (AWS RDS / Neon) settings
 connect_args = {}
 engine_kwargs = {
     "pool_pre_ping": True,
@@ -22,15 +26,39 @@ elif db_url.startswith("postgresql://"):
 if db_url.startswith("sqlite"):
     connect_args["check_same_thread"] = False
 else:
-    # Serverless PostgreSQL / Neon configuration
+    # Managed PostgreSQL (AWS RDS / Neon) configuration with verify-full TLS support
     engine_kwargs.update({
         "pool_size": int(settings.DB_POOL_SIZE),
         "max_overflow": int(settings.DB_MAX_OVERFLOW),
         "pool_recycle": int(settings.DB_POOL_RECYCLE),
         "pool_timeout": 30,
     })
-    if "sslmode" not in db_url.lower():
-        connect_args["sslmode"] = "require"
+    connect_args["connect_timeout"] = max(2, int(settings.DB_CONNECT_TIMEOUT))
+    parsed_db = urlparse(db_url)
+    db_q = parse_qs(parsed_db.query)
+    url_sslmode = ((db_q.get("sslmode") or [""])[0] or "").strip().lower()
+    url_rootcert = ((db_q.get("sslrootcert") or [""])[0] or "").strip()
+    is_aws_rds = ".rds.amazonaws.com" in (parsed_db.hostname or "").lower()
+    effective_sslmode = url_sslmode or (settings.DB_SSL_MODE or ("verify-full" if (is_aws_rds or is_cloud_environment()) else "require")).lower()
+
+    if not url_sslmode:
+        connect_args["sslmode"] = effective_sslmode
+
+    if not url_rootcert:
+        candidate_ca = settings.DB_SSL_ROOT_CERT or os.getenv("PGSSLROOTCERT", "").strip()
+        if candidate_ca and Path(candidate_ca).is_file():
+            connect_args["sslrootcert"] = candidate_ca
+        else:
+            for default_ca in ("/etc/ssl/certs/rds-global-bundle.pem", "/app/certs/rds-global-bundle.pem"):
+                if Path(default_ca).is_file():
+                    connect_args["sslrootcert"] = default_ca
+                    break
+    resolved_ca = url_rootcert or connect_args.get("sslrootcert", "")
+    if effective_sslmode in {"verify-ca", "verify-full"} and (not resolved_ca or not Path(resolved_ca).is_file()):
+        raise RuntimeError(
+            f"PostgreSQL TLS mode '{effective_sslmode}' requires an installed RDS CA bundle, "
+            f"but none was found at {resolved_ca or '/etc/ssl/certs/rds-global-bundle.pem'}."
+        )
 
 engine = create_engine(
     db_url,
@@ -137,34 +165,50 @@ def sync_schema_migrations(target_engine) -> None:
     from backend.app.database import models  # noqa: F401
     Base.metadata.create_all(bind=target_engine)
 
-    try:
-        inspector = inspect(target_engine)
-        existing_tables = set(inspector.get_table_names())
-        with target_engine.connect() as conn:
-            for table_name, cols_spec in _MIGRATION_COLUMNS.items():
-                if table_name not in existing_tables:
-                    continue
-                existing_cols = {col["name"] for col in inspector.get_columns(table_name)}
-                for col_name, col_ddl in cols_spec:
-                    if col_name not in existing_cols:
-                        conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_ddl}"))
+    inspector = inspect(target_engine)
+    existing_tables = set(inspector.get_table_names())
+    with target_engine.connect() as conn:
+        for table_name, cols_spec in _MIGRATION_COLUMNS.items():
+            if table_name not in existing_tables:
+                continue
+            existing_cols = {col["name"] for col in inspector.get_columns(table_name)}
+            for col_name, col_ddl in cols_spec:
+                if col_name not in existing_cols:
+                    conn.execute(text(f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_ddl}"))
 
-            existing_indexes_by_table = {}
-            for idx_name, table_name, col_expr in _MIGRATION_INDEXES:
-                if table_name not in existing_tables:
-                    continue
-                if table_name not in existing_indexes_by_table:
-                    existing_indexes_by_table[table_name] = {
-                        idx["name"] for idx in inspector.get_indexes(table_name) if idx.get("name")
-                    }
-                if idx_name not in existing_indexes_by_table[table_name]:
-                    try:
-                        conn.execute(text(f"CREATE INDEX IF NOT EXISTS {idx_name} ON {table_name} ({col_expr})"))
-                    except Exception as idx_exc:
-                        logger.warning(f"Index creation skipped for {idx_name}: {idx_exc}")
-            conn.commit()
+        existing_indexes_by_table = {}
+        for idx_name, table_name, col_expr in _MIGRATION_INDEXES:
+            if table_name not in existing_tables:
+                continue
+            if table_name not in existing_indexes_by_table:
+                existing_indexes_by_table[table_name] = {
+                    idx["name"] for idx in inspector.get_indexes(table_name) if idx.get("name")
+                }
+            if idx_name not in existing_indexes_by_table[table_name]:
+                try:
+                    conn.execute(text(f"CREATE INDEX IF NOT EXISTS {idx_name} ON {table_name} ({col_expr})"))
+                except Exception as idx_exc:
+                    logger.warning(f"Index creation skipped for {idx_name}: {idx_exc}")
+        conn.commit()
+
+
+def check_database_readiness(db_session=None) -> Tuple[bool, str, str]:
+    """Execute lightweight SELECT 1 probe using active request session or engine."""
+    target = db_session if db_session is not None else engine
+    dialect = "unknown"
+    try:
+        if db_session is not None:
+            bind = db_session.get_bind()
+            dialect = getattr(getattr(bind, "dialect", None), "name", "unknown")
+            db_session.execute(text("SELECT 1"))
+        else:
+            dialect = getattr(getattr(engine, "dialect", None), "name", "unknown")
+            with engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+        return True, dialect, "connected"
     except Exception as exc:
-        logger.warning(f"Database schema inspection/migration warning: {exc}")
+        logger.warning("Database readiness check failed (%s): %s", dialect, exc)
+        return False, dialect, "unavailable"
 
 
 def get_db():
@@ -177,7 +221,8 @@ def get_db():
 
 def init_db(force: bool = False):
     """
-    Idempotent database schema initialization and safe forward migration.
+    Idempotent database schema initialization, migration, and essential baseline seeding.
+    Fails closed if schema synchronization or required seed setup fails.
     """
     global _db_initialized
     if _db_initialized and not force:
@@ -185,14 +230,12 @@ def init_db(force: bool = False):
 
     sync_schema_migrations(engine)
 
+    from backend.app.services.seed_service import ensure_default_agent_seeded
+
+    db = SessionLocal()
     try:
-        from backend.app.services.seed_service import ensure_default_agent_seeded
-        db = SessionLocal()
-        try:
-            ensure_default_agent_seeded(db)
-        finally:
-            db.close()
-    except Exception as exc:
-        logger.warning(f"Default agent seeding skipped/deferred: {exc}")
+        ensure_default_agent_seeded(db)
+    finally:
+        db.close()
 
     _db_initialized = True

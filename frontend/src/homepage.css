@@ -1527,6 +1527,16 @@
   grid-column: span 12;
 }
 
+.stitch-bento-card.col-6 {
+  grid-column: span 12;
+}
+
+@media (min-width: 768px) {
+  .stitch-bento-card.col-6 {
+    grid-column: span 6;
+  }
+}
+
 @media (min-width: 640px) {
   .stitch-bento-card.col-4 {
     grid-column: span 6;
@@ -2334,6 +2344,7 @@
   gap: 10px;
 }
 
+.stitch-workspace-card h3,
 .stitch-workspace-card h4 {
   margin: 0;
   font-size: 17px;

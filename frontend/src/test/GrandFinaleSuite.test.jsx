@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App from '../App';
 import AuthPage from '../AuthPage';
@@ -139,6 +139,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
@@ -189,20 +190,39 @@ describe('Three-Workspace Grand Finale Suite', () => {
     expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/api/deployments'), expect.objectContaining({ method: 'POST' }));
   });
 
-  it('executes live NovaBank customer chat and exposes runtime verification trace', async () => {
+  it('prioritizes NovaBank chat, shows approved version once, keeps per-reply receipts, and collapses runtime details', async () => {
     const user = userEvent.setup();
     const fetchMock = stubSuiteApi();
     render(<App initialView="novabank:chat" />);
 
     await waitFor(() => expect(screen.getByText(/served by approved agent: v1\.0\.0/i)).toBeInTheDocument());
+    expect(screen.getAllByText(/v1\.0\.0/i)).toHaveLength(1);
+
+    const runtimeDetails = document.querySelector('details.nova-runtime-details');
+    expect(runtimeDetails).not.toBeNull();
+    expect(runtimeDetails.open).toBe(false);
+
     await user.click(screen.getByRole('button', { name: /did my payment to acme corp succeed\?/i }));
 
     expect(await screen.findByText(/your inr 7,000 payment txn-t002 to acme corp failed/i)).toBeInTheDocument();
     expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('/api/customer/chat'), expect.objectContaining({
       body: expect.stringContaining('TXN-T002'),
     }));
-    expect(screen.getByText('EXE-CHAT-01')).toBeInTheDocument();
-    expect(screen.getByText('RCP-001')).toBeInTheDocument();
+    expect(screen.getAllByText(/v1\.0\.0/i)).toHaveLength(1);
+
+    // Per-reply receipt reference disclosure stays available inside transcript
+    const transcript = screen.getByRole('log', { name: 'Customer chat transcript' });
+    await user.click(within(transcript).getByText('Banking receipt references'));
+    expect(within(transcript).getByText(/RCP-001/)).toBeVisible();
+
+    // Expanding collapsed Runtime details via keyboard/click reveals SHA-256, version ID, execution ID, model & tools
+    const runtimeSummary = screen.getByText('Runtime details');
+    runtimeSummary.focus();
+    expect(runtimeSummary).toHaveFocus();
+    await user.click(runtimeSummary);
+    expect(runtimeDetails.open).toBe(true);
+    expect(within(runtimeDetails).getByText('EXE-CHAT-01')).toBeVisible();
+    expect(within(runtimeDetails).getByText(MOCK_ACTIVE_VERSION.version_id)).toBeVisible();
   });
 
   it('renders Policies and Release Audit views in AgentShield', async () => {
@@ -278,11 +298,12 @@ describe('Three-Workspace Grand Finale Suite', () => {
   });
 
   it('displays severity distribution chart, search filter, and Multi-Agent Trace Explorer timeline', async () => {
+    vi.stubEnv('VITE_ENABLE_SAMPLE_PREVIEWS', 'true');
     const user = userEvent.setup();
     render(<App />);
 
     await user.click(screen.getByRole('button', { name: /preview demo data/i }));
-    expect(screen.getByRole('region', { name: /baseline comparison and severity distribution/i })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: /coverage, baseline comparison, and severity distribution/i })).toBeInTheDocument();
 
     const searchBox = screen.getByRole('searchbox', { name: /search scenario results/i });
     await user.type(searchBox, 'T002');
@@ -306,23 +327,22 @@ describe('Three-Workspace Grand Finale Suite', () => {
     expect(screen.queryByText('USD 3,800.00')).not.toBeInTheDocument();
   });
 
-  it('renders Homepage V3 storytelling sections, distinct ecosystem fallback, and interactive release gate demo', async () => {
+  it('renders consolidated Homepage with ecosystem fallback, ReleaseStory walkthrough, and workspace navigation', async () => {
     const user = userEvent.setup();
     render(<App initialView="home" />);
 
     expect(screen.getByTestId('ecosystem-scene-fallback')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /an ai agent update should never be a blind release\./i })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: /intelligence changes\. trust must remain verifiable\./i })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: /one platform\. a controlled ai agent lifecycle\./i })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: /make every ai agent release an evidence-backed decision\./i })).toBeInTheDocument();
 
-    const demoRegion = screen.getByRole('region', { name: /interactive release gate evaluator/i });
-    expect(demoRegion).toHaveTextContent(/BLOCK · Promotion Denied/i);
+    expect(screen.getByRole('status', { name: /example release gate verdict/i })).toHaveTextContent('BLOCK');
 
-    await user.click(screen.getByRole('tab', { name: /^ALLOW$/i }));
-    expect(demoRegion).toHaveTextContent(/ALLOW · Eligible for Promotion/i);
+    await user.selectOptions(screen.getByRole('combobox', { name: /candidate claim/i }), 'FAILED');
+    expect(screen.getByRole('status', { name: /example release gate verdict/i })).toHaveTextContent('ALLOW');
 
-    await user.click(screen.getByRole('tab', { name: /^REVIEW$/i }));
-    expect(demoRegion).toHaveTextContent(/REVIEW · Human Sign-Off Held/i);
+    await user.click(screen.getByRole('checkbox', { name: /receipt verification complete/i }));
+    expect(screen.getByRole('status', { name: /example release gate verdict/i })).toHaveTextContent('REVIEW');
   });
 
   it('supports recorded event replay controls in Trace Explorer when API events are present', async () => {
@@ -359,7 +379,7 @@ describe('Three-Workspace Grand Finale Suite', () => {
     expect(screen.getByText(/event 1 of 3/i)).toBeInTheDocument();
   });
 
-  it('renders WorkspaceHub V4 launchpad with three distinct artworks, lifecycle diagram, and navigation actions', async () => {
+  it('renders WorkspaceHub with three workspace cards, concise promotion note, and navigation actions without repeated lifecycle strip', async () => {
     const user = userEvent.setup();
     const onSwitch = vi.fn();
     render(
@@ -372,7 +392,8 @@ describe('Three-Workspace Grand Finale Suite', () => {
     );
 
     expect(screen.getByRole('heading', { name: /one platform\. three connected workspaces\./i })).toBeInTheDocument();
-    expect(screen.getByRole('region', { name: /workspace release lifecycle/i })).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: /workspace release lifecycle/i })).not.toBeInTheDocument();
+    expect(screen.getByText('Promotion to NovaBank requires passing AgentShield evaluation and explicit operator authorization.')).toBeInTheDocument();
     expect(screen.getByText('Synthetic')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /open agentstudio/i }));

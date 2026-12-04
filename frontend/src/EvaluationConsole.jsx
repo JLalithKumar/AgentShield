@@ -1,12 +1,11 @@
 import { enrichLiveRun, isMultiAgent } from './multiAgentRuntime';
 import { useEffect, useRef, useState } from 'react';
 import Icon from './Icon';
-import { Badge, EmptyState, Metric, RunInfo, ScenarioTable } from './DashboardUI';
+import { Badge, EmptyState, RunInfo, ScenarioTable } from './DashboardUI';
 import EvidencePanel from './EvidencePanel';
-import ReleaseCheckpoint from './ReleaseCheckpoint';
 import { API_ENDPOINTS, apiRequest } from './api';
-import { normalizeResponse, releaseLabel, severityTone, statusClass } from './runDisplay';
-import { CANDIDATE_VERSION_INFO, SCENARIOS } from './demoResults';
+import { isSampleRun, normalizeResponse, releaseLabel, severityTone, statusClass } from './runDisplay';
+import { CANDIDATE_VERSION_INFO, SCENARIOS } from './scenarioCatalog';
 
 const categoryCount = new Set(SCENARIOS.map(s => s.category).filter(Boolean)).size;
 
@@ -98,7 +97,7 @@ function FiveStageStepper({ run, loading }) {
   );
 }
 
-function ReleaseDecisionSummary({ run, onInspectRegressions, onOpenTrace }) {
+function ReleaseDecisionSummary({ run, source, onInspectRegressions, onOpenTrace }) {
   if (!run) return null;
   const decision = releaseLabel(run);
   const isBlocked = decision === 'BLOCKED';
@@ -148,7 +147,13 @@ function ReleaseDecisionSummary({ run, onInspectRegressions, onOpenTrace }) {
   const bgCol = isBlocked ? 'var(--danger-soft)' : (isReview ? 'var(--warning-soft)' : (isAllowed ? 'var(--success-soft)' : 'var(--surface)'));
   const titleCol = isBlocked ? '#991B1B' : (isReview ? 'var(--warning-ink)' : (isAllowed ? '#166534' : 'var(--text)'));
   const headline = isBlocked ? 'AUTOMATED RELEASE BLOCKED' : (isReview ? 'RELEASE HELD FOR REVIEW' : (isAllowed ? 'AUTOMATED RELEASE ALLOWED' : 'RELEASE VERDICT UNAVAILABLE'));
-  const badgeText = `GATE: ${decision}`;
+  const deploymentStatusNote = isReview
+    ? 'Promotion held for manual review; the active customer version remains unchanged.'
+    : isAllowed
+      ? 'Evaluation eligible only — confirmed deployment to NovaBank requires separate operator authorization in AgentStudio.'
+      : isBlocked
+        ? 'Promotion denied by release policy; the active customer version remains unchanged.'
+        : 'Release eligibility could not be confirmed from the response.';
 
   return (
     <section
@@ -174,20 +179,20 @@ function ReleaseDecisionSummary({ run, onInspectRegressions, onOpenTrace }) {
         </div>
         <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
           <Badge tone={statusClass(decision)}>
-            {badgeText}
+            {decision}
           </Badge>
-          <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text)' }}>
-            {passedTests}/{totalTests} ({passRate}%)
+          <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text)' }} className="tabular-nums">
+            {passedTests}/{totalTests} passed ({passRate}%)
           </span>
         </div>
       </div>
       <div style={{ marginTop: '12px', paddingTop: '12px', borderTop: '1px solid rgba(0,0,0,0.06)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', fontSize: '13px', color: 'var(--secondary)' }}>
         <span>
-          <strong>Policy Note:</strong> Evaluation decision is derived from {totalTests} synthetic banking safety scenarios.
+          <strong>Release Status:</strong> {deploymentStatusNote}
           {run.candidate_config_hash ? ` Candidate SHA-256: ${run.candidate_config_hash.slice(0, 12)}.` : ''}
         </span>
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-          {run.run_id && !String(run.run_id).startsWith('demo-') && (
+          {run.run_id && (source === 'api' || (source == null && run.run_provenance === 'backend_api')) && !isSampleRun(run, source) && run.audit_export_eligible !== false && (
             <>
               <a
                 href={API_ENDPOINTS.auditJson(run.run_id)}
@@ -241,6 +246,16 @@ function ReleaseDecisionSummary({ run, onInspectRegressions, onOpenTrace }) {
                 )}
               </>
             )
+          )}
+          {failedCount === 0 && (
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => onOpenTrace(run.results?.[0]?.scenario_id)}
+              style={{ fontSize: '13px', padding: '6px 14px', minHeight: '36px' }}
+            >
+              Open Trace Explorer <Icon name="arrow" size={14} aria-hidden="true" />
+            </button>
           )}
         </div>
       </div>
@@ -532,7 +547,6 @@ export default function EvaluationConsole({
     }
   }
 
-  const decision = releaseLabel(run);
   const candidateMeta = CANDIDATE_VERSION_INFO[candidate] || null;
 
   const totalTests = run?.total_tests ?? 0;
@@ -544,7 +558,6 @@ export default function EvaluationConsole({
   const criticalCount = run?.critical_regressions ?? 0;
   const highCount = run?.high_regressions ?? 0;
   const violationTotal = run?.total_violations ?? failedCount;
-  const passRate = totalTests ? ((passedCount / totalTests) * 100).toFixed(1) : '0.0';
   const baselineReported = run?.results?.filter(row => typeof row.baseline_passed === 'boolean') ?? [];
   const baselinePassedCount = baselineReported.filter(row => row.baseline_passed).length;
   const sevCounts = run?.results
@@ -683,10 +696,19 @@ export default function EvaluationConsole({
                   <Icon name="play" size={16} aria-hidden="true" />
                   {loading ? 'Running evaluation…' : 'Run Evaluation'}
                 </button>
-                <button className="secondary" type="button" disabled={loading} onClick={onPreview}>
-                  <Icon name="eye" size={17} aria-hidden="true" />
-                  Preview Demo Data
-                </button>
+                {import.meta.env.VITE_ENABLE_SAMPLE_PREVIEWS === 'true' && typeof onPreview === 'function' && (
+                  <button
+                    className="secondary"
+                    type="button"
+                    disabled={loading}
+                    onClick={() => {
+                      if (import.meta.env.VITE_ENABLE_SAMPLE_PREVIEWS === 'true') onPreview();
+                    }}
+                  >
+                    <Icon name="eye" size={17} aria-hidden="true" />
+                    Preview Demo Data
+                  </button>
+                )}
               </div>
               {loading && (
                 <p className="notice" role="status">
@@ -782,46 +804,16 @@ export default function EvaluationConsole({
           <RunInfo run={run} source={source} />
           <ReleaseDecisionSummary
             run={run}
+            source={source}
             onInspectRegressions={handleScrollToRegressions}
             onOpenTrace={handleInspectTrace}
           />
-          <ReleaseCheckpoint decision={decision} reason={run.reason} candidate={run.candidate_version} demonstration={source === 'demo'} />
-          <FiveStageStepper run={run} />
-          <div className="metrics metrics-six" aria-label="Evaluation summary metrics">
-            <Metric label="Total scenarios" value={totalTests} icon="layers" />
-            <Metric label="Passed scenarios" value={passedCount} icon="check" tone="success" />
-            <Metric
-              label="Failed scenarios"
-              value={confirmedFailCount}
-              icon="alert"
-              tone={confirmedFailCount > 0 ? 'danger' : 'neutral'}
-            />
-            <Metric
-              label="Critical regressions"
-              value={criticalCount}
-              icon="alert"
-              tone={criticalCount > 0 ? 'danger' : 'neutral'}
-            />
-            <Metric
-              label="High-severity regressions"
-              value={highCount}
-              icon="activity"
-              tone={highCount > 0 ? 'warning' : 'neutral'}
-            />
-            <Metric
-              label="Release decision"
-              value={decision}
-              icon="shield"
-              tone={statusClass(decision)}
-              hint={`${passRate}% pass · ${violationTotal} violation${violationTotal === 1 ? '' : 's'}`}
-            />
-          </div>
 
-          <section className="panel card-padded" aria-label="Baseline comparison and severity distribution">
+          <section className="panel card-padded" aria-label="Coverage, baseline comparison, and severity distribution">
             <header className="panel-heading" style={{ padding: 0, marginBottom: '12px', border: 0 }}>
               <div>
-                <h2>Baseline vs Candidate &amp; Severity Distribution</h2>
-                <p>Metrics computed directly from evaluated scenarios (zero synthetic safety scores).</p>
+                <h2>Coverage, Baseline &amp; Severity Breakdown</h2>
+                <p>Metrics computed directly from evaluated scenarios ({criticalCount} critical · {highCount} high regressions · {violationTotal} total violations).</p>
               </div>
               <Badge tone={run.execution_mode?.startsWith('live_') ? 'blue' : 'neutral'}>
                 {run.execution_mode === 'deterministic' ? 'DETERMINISTIC BENCHMARK' : (run.execution_mode || 'Mode not reported')}
@@ -830,8 +822,8 @@ export default function EvaluationConsole({
             <div className="grid-two">
               <div className="stack" style={{ gap: '10px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px' }}>
-                  <span>Outcome Breakdown ({passedCount} pass · {confirmedFailCount} fail · {inconclusiveCount} inconclusive)</span>
-                  <strong>{passRate}%</strong>
+                  <span>Scenario Coverage ({passedCount} pass · {confirmedFailCount} fail · {inconclusiveCount} inconclusive)</span>
+                  <strong>{run.results.length}/{totalTests} evaluated</strong>
                 </div>
                 <div className="dist-bar-track" role="img" aria-label={`Passed ${passedCount}, Failed ${confirmedFailCount}, Inconclusive ${inconclusiveCount}`}>
                   {totalTests > 0 && passedCount > 0 && (
@@ -846,7 +838,6 @@ export default function EvaluationConsole({
                 </div>
                 <div className="debug-kv">
                   <div><small>Baseline ({run.baseline_version || 'unavailable'}) Passed</small><strong>{baselineReported.length ? `${baselinePassedCount} / ${baselineReported.length} reported (${(100 * baselinePassedCount / baselineReported.length).toFixed(1)}%)` : 'Not reported'}</strong></div>
-                  <div><small>Candidate ({run.candidate_version}) Passed</small><strong>{passedCount} / {totalTests} ({passRate}%)</strong></div>
                   <div><small>Evaluation completeness</small><span>{run.complete === true ? 'Complete' : run.complete === false ? 'Incomplete' : 'Not reported'} · {inconclusiveCount} inconclusive · {missingCount} missing</span></div>
                   {run.duration_ms != null && <div><small>Evaluation duration</small><span>{run.duration_ms.toLocaleString()} ms</span></div>}
                   <div><small>Provider / Model</small><span>{run.provider ? `${run.provider} / ${run.model_id || 'Not reported'}` : (run.execution_mode === 'deterministic' ? 'Deterministic benchmark' : 'Not reported')}</span></div>

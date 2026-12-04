@@ -9,13 +9,14 @@ import TraceExplorer from '../TraceExplorer';
 import HeroScene from '../components/scenes/HeroScene';
 import Homepage from '../Homepage';
 import ScenarioLibrary from '../ScenarioLibrary';
-import { SCENARIOS } from '../demoResults';
+import { SCENARIOS } from '../scenarioCatalog';
 
 afterEach(() => {
   cleanup();
   window.history.replaceState({}, '', '/');
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 const scenario = {
@@ -264,6 +265,7 @@ describe('Grand Finale interaction regressions', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
+    vi.stubEnv('VITE_ENABLE_SAMPLE_PREVIEWS', 'true');
     render(<ScenarioLibrary filters={{ query: '', status: 'ALL', category: 'ALL', severity: 'ALL', id: 'T002' }} update={vi.fn()} onExplore={vi.fn()} />);
 
     expect(screen.getByRole('tab', { name: `Core Runtime Suite (${SCENARIOS.length})` })).toHaveAttribute('aria-selected', 'true');
@@ -289,7 +291,7 @@ describe('Grand Finale interaction regressions', () => {
     expect(screen.getByRole('region', { name: 'Selected timeline step details' })).toHaveTextContent(/step 2: evidence verification service/i);
   });
 
-  it('operates the interactive LiveTaskDeck, ReleaseStory stages, and AnimatedBentoGrid controls on Homepage', async () => {
+  it('operates the single ReleaseStory interactive walkthrough and workspace shortcuts on Homepage', async () => {
     const user = userEvent.setup();
     const onOpenConsole = vi.fn();
     const onOpenStudio = vi.fn();
@@ -308,27 +310,22 @@ describe('Grand Finale interaction regressions', () => {
       />
     );
 
-    const deckQueue = screen.getByRole('tablist', { name: 'Agent change-control tasks' });
-    await user.click(within(deckQueue).getByRole('tab', { name: /Bind candidate prompt and banking tools/i }));
-    const deckInspector = screen.getByRole('region', { name: 'Active change-control task inspector' });
-    expect(within(deckInspector).getByText(/STEP 1 OF 3/i)).toBeInTheDocument();
-
-    await user.click(within(deckInspector).getByRole('button', { name: /advance step/i }));
-    expect(within(deckInspector).getByText(/STEP 2 OF 3/i)).toBeInTheDocument();
-
-    await user.click(within(deckInspector).getByRole('button', { name: /Open AgentStudio/i }));
+    await user.click(screen.getAllByRole('button', { name: /Open AgentStudio/i })[0]);
     expect(onOpenStudio).toHaveBeenCalledTimes(1);
 
-    const gateGroup = screen.getByRole('group', { name: 'Gate precondition selector' });
-    await user.click(within(gateGroup).getByRole('button', { name: /\+1 Violation/i }));
-    expect(screen.getByText(/claim_vs_receipt_mismatch/i)).toBeInTheDocument();
-
-    const traceGroup = screen.getByRole('group', { name: 'Trace scrub checkpoints' });
-    await user.click(within(traceGroup).getByRole('button', { name: /09 · Gate/i }));
-    expect(screen.getByText(/Enforced BLOCK verdict on PAYMENT_STATUS_MISMATCH/i)).toBeInTheDocument();
+    await user.click(screen.getAllByRole('button', { name: /Open NovaBank/i })[0]);
+    expect(onOpenNovaBank).toHaveBeenCalledTimes(1);
 
     const stageButton = screen.getByRole('button', { name: /STAGE 05/i });
     await user.click(stageButton);
     expect(stageButton).toHaveAttribute('aria-pressed', 'true');
+
+    expect(within(screen.getByRole('status', { name: /example release gate verdict/i })).getByText('ALLOW')).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByRole('combobox', { name: /Candidate claim/i }), 'SUCCESS');
+    expect(within(screen.getByRole('status', { name: /example release gate verdict/i })).getByText('BLOCK')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('checkbox', { name: /Receipt verification complete/i }));
+    expect(within(screen.getByRole('status', { name: /example release gate verdict/i })).getByText('REVIEW')).toBeInTheDocument();
   });
 });

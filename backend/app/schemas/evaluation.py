@@ -8,6 +8,7 @@ class EvaluationRequest(BaseModel):
     agent_id: Optional[str] = Field(default=None, description="AgentStudio agent identifier")
     baseline_version_id: Optional[str] = Field(default=None, description="Immutable baseline version ID")
     candidate_version_id: Optional[str] = Field(default=None, description="Immutable candidate version ID")
+    environment: Optional[str] = Field(default=None, description="Governance environment (defaults to configured environment)")
     execution_mode: str = Field(default="deterministic", description="deterministic | live_quick | live_full | live_single")
     scenario_ids: Optional[List[str]] = None
     repeat_count: int = Field(default=1, ge=1, le=5)

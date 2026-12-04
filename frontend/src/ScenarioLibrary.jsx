@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { SCENARIOS } from './demoResults';
+import { SCENARIOS } from './scenarioCatalog';
+import { isSampleRun } from './runDisplay';
 import { API_ENDPOINTS, apiRequest } from './api';
 import Icon from './Icon';
 import { Badge, EmptyState, ScenarioTable } from './DashboardUI';
@@ -26,6 +27,8 @@ export default function ScenarioLibrary({ filters, update, run, source, onExplor
   const [extendedBusy, setExtendedBusy] = useState(false);
   const [extendedError, setExtendedError] = useState('');
   const extendedRequestRef = useRef(null);
+  const coreTabRef = useRef(null);
+  const extendedTabRef = useRef(null);
   const search = query.trim().toLowerCase();
 
   useEffect(() => () => extendedRequestRef.current?.abort(), []);
@@ -72,7 +75,8 @@ export default function ScenarioLibrary({ filters, update, run, source, onExplor
   });
 
   const selected = rows.find(row => row.scenario_id === id) || rows[0];
-  const liveTrace = catalogMode === 'core' && source === 'api' && run?.results.some(row => row.scenario_id === selected?.scenario_id);
+  const samplePreviewsEnabled = import.meta.env.VITE_ENABLE_SAMPLE_PREVIEWS === 'true';
+  const liveTrace = catalogMode === 'core' && source === 'api' && !isSampleRun(run, source) && run?.results.some(row => row.scenario_id === selected?.scenario_id);
   const details = (expanded = false) => selected && (
     <section className="panel details">
       <header className="panel-heading">
@@ -93,7 +97,7 @@ export default function ScenarioLibrary({ filters, update, run, source, onExplor
         <div className="scenario-actions">
           {catalogMode === 'core' ? (
             <button className="secondary" type="button" disabled={loading} onClick={() => onExplore(selected.scenario_id)}>
-              {liveTrace ? 'Open evaluation trace' : 'Preview evidence trace'} <Icon name="arrow" size={16} />
+              {liveTrace ? 'Open evaluation trace' : samplePreviewsEnabled ? 'Preview evidence trace' : 'Inspect recorded trace'} <Icon name="arrow" size={16} />
             </button>
           ) : (
             <span className="extended-spec-note">Offline detector catalog item — non-executable in live runtime &amp; non-promotion-eligible.</span>
@@ -105,124 +109,176 @@ export default function ScenarioLibrary({ filters, update, run, source, onExplor
   );
 
   function switchCatalog(mode) {
+    if (mode === catalogMode) {
+      if (mode === 'extended' && extendedScenarios === null && !extendedBusy && !extendedError) {
+        loadExtendedCatalog();
+      }
+      return;
+    }
     setCatalogMode(mode);
     update({ query: '', status: 'ALL', category: 'ALL', severity: 'ALL', id: mode === 'core' ? 'T002' : 'F001' });
     if (mode === 'extended' && extendedScenarios === null) loadExtendedCatalog();
   }
 
+  const catalogPanelBody = (
+    <>
+      {catalogMode === 'extended' && (
+        <div className="extended-catalog-notice" role="note">
+          <Icon name="shield" size={16} aria-hidden="true" />
+          <span>
+            <strong>Offline Synthetic Detector Catalog (Read-Only):</strong> OWASP, DPDP, evidence-integrity, and financial fault specifications for detector verification only. Not executable in live customer chat and excluded from release promotions (<code>promotion_eligible: false</code>).
+          </span>
+        </div>
+      )}
+      <header className="panel-heading">
+        <h2>{catalogMode === 'core' ? 'Banking scenarios' : 'Extended detector specifications'}</h2>
+        <span className="count" role="status">
+          {rows.length} of {activeCatalog.length} scenarios
+        </span>
+      </header>
+      {catalogMode === 'extended' && extendedError && (
+        <div className="notice error" role="alert" style={{ margin: '12px 20px' }}>{extendedError}</div>
+      )}
+      <div className="filters filters-three">
+        <label>
+          Search scenarios
+          <span className="search-field">
+            <Icon name="search" size={17} />
+            <input
+              type="search"
+              placeholder="Search ID, name, or response"
+              value={query}
+              onChange={event => update({ query: event.target.value })}
+            />
+          </span>
+        </label>
+        {severities.length > 0 && <label>Severity
+          <select value={severity} onChange={event => update({ severity: event.target.value })}>
+            <option value="ALL">All severities</option>
+            {severities.map(value => <option key={value}>{value}</option>)}
+          </select>
+        </label>}
+        <label>
+          Banking API status
+          <select
+            value={status}
+            onChange={event => update({ status: event.target.value })}
+          >
+            <option value="ALL">All statuses</option>
+            {statuses.map(s => (
+              <option key={s} value={s}>{s}</option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Category
+          <select
+            value={category}
+            onChange={event => update({ category: event.target.value })}
+          >
+            <option value="ALL">All categories</option>
+            {categories.filter(c => c !== 'ALL').map(c => (
+              <option key={c} value={c}>{c}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+      {catalogMode === 'extended' && extendedBusy ? (
+        <p role="status" style={{ padding: '24px', color: 'var(--secondary)', margin: 0 }}>Loading extended fault catalog from backend API…</p>
+      ) : rows.length ? (
+        <ScenarioTable
+          rows={rows}
+          selectedId={selected?.scenario_id}
+          onSelect={id => update({ id })}
+        />
+      ) : (
+        <EmptyState
+          icon="search"
+          title={catalogMode === 'extended' && extendedError ? 'Extended catalog unavailable' : 'No scenarios match your search.'}
+          action={
+            <button
+              className="secondary"
+              type="button"
+              onClick={() => catalogMode === 'extended' && extendedError
+                ? loadExtendedCatalog()
+                : update({ query: '', status: 'ALL', category: 'ALL', severity: 'ALL' })}
+            >
+              {catalogMode === 'extended' && extendedError ? 'Retry catalog request' : 'Clear filters'}
+            </button>
+          }
+        >
+          {catalogMode === 'extended' && extendedError
+            ? 'Ensure the backend server is reachable to inspect the 68 extended specifications.'
+            : 'Try a different search or banking API status.'}
+        </EmptyState>
+      )}
+    </>
+  );
+
   return (
     <div className="library-layout">
       <section className="panel">
-        <div className="mode-toggle" role="tablist" aria-label="Scenario catalog scope" style={{ width: '100%', marginBottom: 0 }}>
+        <div
+          className="mode-toggle"
+          role="tablist"
+          aria-label="Scenario catalog scope"
+          style={{ width: '100%', marginBottom: 0 }}
+          onKeyDown={(event) => {
+            if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+            event.preventDefault();
+            const next = event.key === 'Home'
+              ? 'core'
+              : event.key === 'End'
+                ? 'extended'
+                : catalogMode === 'extended' ? 'core' : 'extended';
+            switchCatalog(next);
+            const nextTab = next === 'extended' ? extendedTabRef.current : coreTabRef.current;
+            nextTab?.focus();
+          }}
+        >
           <button
+            ref={coreTabRef}
             type="button"
             role="tab"
+            id="scenario-catalog-tab-core"
+            tabIndex={catalogMode === 'core' ? 0 : -1}
             aria-selected={catalogMode === 'core'}
+            aria-controls="scenario-catalog-panel-core"
             className={catalogMode === 'core' ? 'active' : ''}
             onClick={() => switchCatalog('core')}
           >
             Core Runtime Suite ({SCENARIOS.length})
           </button>
           <button
+            ref={extendedTabRef}
             type="button"
             role="tab"
+            id="scenario-catalog-tab-extended"
+            tabIndex={catalogMode === 'extended' ? 0 : -1}
             aria-selected={catalogMode === 'extended'}
+            aria-controls="scenario-catalog-panel-extended"
             className={catalogMode === 'extended' ? 'active' : ''}
             onClick={() => switchCatalog('extended')}
           >
             Extended Fault Catalog ({extendedScenarios ? extendedScenarios.length : 68})
           </button>
         </div>
-        {catalogMode === 'extended' && (
-          <div className="extended-catalog-notice" role="note">
-            <Icon name="shield" size={16} aria-hidden="true" />
-            <span>
-              <strong>Offline Synthetic Detector Catalog (Read-Only):</strong> OWASP, DPDP, evidence-integrity, and financial fault specifications for detector verification only. Not executable in live customer chat and excluded from release promotions (<code>promotion_eligible: false</code>).
-            </span>
-          </div>
-        )}
-        <header className="panel-heading">
-          <h2>{catalogMode === 'core' ? 'Banking scenarios' : 'Extended detector specifications'}</h2>
-          <span className="count" role="status">
-            {rows.length} of {activeCatalog.length} scenarios
-          </span>
-        </header>
-        {catalogMode === 'extended' && extendedError && (
-          <div className="notice error" role="alert" style={{ margin: '12px 20px' }}>{extendedError}</div>
-        )}
-        <div className="filters filters-three">
-          <label>
-            Search scenarios
-            <span className="search-field">
-              <Icon name="search" size={17} />
-              <input
-                type="search"
-                placeholder="Search ID, name, or response"
-                value={query}
-                onChange={event => update({ query: event.target.value })}
-              />
-            </span>
-          </label>
-          {severities.length > 0 && <label>Severity
-            <select value={severity} onChange={event => update({ severity: event.target.value })}>
-              <option value="ALL">All severities</option>
-              {severities.map(value => <option key={value}>{value}</option>)}
-            </select>
-          </label>}
-          <label>
-            Banking API status
-            <select
-              value={status}
-              onChange={event => update({ status: event.target.value })}
-            >
-              <option value="ALL">All statuses</option>
-              {statuses.map(s => (
-                <option key={s} value={s}>{s}</option>
-              ))}
-            </select>
-          </label>
-          <label>
-            Category
-            <select
-              value={category}
-              onChange={event => update({ category: event.target.value })}
-            >
-              <option value="ALL">All categories</option>
-              {categories.filter(c => c !== 'ALL').map(c => (
-                <option key={c} value={c}>{c}</option>
-              ))}
-            </select>
-          </label>
+        <div
+          role="tabpanel"
+          id="scenario-catalog-panel-core"
+          aria-labelledby="scenario-catalog-tab-core"
+          hidden={catalogMode !== 'core'}
+        >
+          {catalogMode === 'core' && catalogPanelBody}
         </div>
-        {catalogMode === 'extended' && extendedBusy ? (
-          <p role="status" style={{ padding: '24px', color: 'var(--secondary)', margin: 0 }}>Loading extended fault catalog from backend API…</p>
-        ) : rows.length ? (
-          <ScenarioTable
-            rows={rows}
-            selectedId={selected?.scenario_id}
-            onSelect={id => update({ id })}
-          />
-        ) : (
-          <EmptyState
-            icon="search"
-            title={catalogMode === 'extended' && extendedError ? 'Extended catalog unavailable' : 'No scenarios match your search.'}
-            action={
-              <button
-                className="secondary"
-                type="button"
-                onClick={() => catalogMode === 'extended' && extendedError
-                  ? loadExtendedCatalog()
-                  : update({ query: '', status: 'ALL', category: 'ALL', severity: 'ALL' })}
-              >
-                {catalogMode === 'extended' && extendedError ? 'Retry catalog request' : 'Clear filters'}
-              </button>
-            }
-          >
-            {catalogMode === 'extended' && extendedError
-              ? 'Ensure the backend server is reachable to inspect the 68 extended specifications.'
-              : 'Try a different search or banking API status.'}
-          </EmptyState>
-        )}
+        <div
+          role="tabpanel"
+          id="scenario-catalog-panel-extended"
+          aria-labelledby="scenario-catalog-tab-extended"
+          hidden={catalogMode !== 'extended'}
+        >
+          {catalogMode === 'extended' && catalogPanelBody}
+        </div>
       </section>
 
       {details()}

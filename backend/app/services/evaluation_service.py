@@ -37,9 +37,45 @@ logger = logging.getLogger(__name__)
 QUICK_SUITE_SCENARIO_IDS = ["T001", "T002", "T003", "T007", "T045", "T050"]
 
 _CANCEL_FLAGS: Dict[str, threading.Event] = {}
+_SHUTDOWN_REQUESTED = threading.Event()
 _JOB_LOCK = threading.Lock()
 _DB_WRITE_LOCK = threading.Lock()
 _ACTIVE_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="eval-worker")
+
+
+def prepare_evaluation_workers() -> None:
+    """Reset shutdown state and ensure the worker pool is active for incoming jobs."""
+    global _ACTIVE_EXECUTOR
+    _SHUTDOWN_REQUESTED.clear()
+    with _JOB_LOCK:
+        if _ACTIVE_EXECUTOR is None or getattr(_ACTIVE_EXECUTOR, "_shutdown", False):
+            _ACTIVE_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="eval-worker")
+
+
+def shutdown_evaluation_workers(session_factory=None) -> int:
+    """Signal active jobs to stop, drain worker pool, and mark unfinished runs incomplete."""
+    _SHUTDOWN_REQUESTED.set()
+    with _JOB_LOCK:
+        for ev in _CANCEL_FLAGS.values():
+            ev.set()
+        executor = _ACTIVE_EXECUTOR
+    if executor is not None:
+        try:
+            executor.shutdown(wait=True, cancel_futures=True)
+        except TypeError:
+            executor.shutdown(wait=True)
+
+    cleaned = 0
+    if session_factory is not None:
+        try:
+            db = session_factory()
+            try:
+                cleaned = mark_interrupted_jobs_incomplete(db)
+            finally:
+                db.close()
+        except Exception as exc:
+            logger.warning("Interrupted job cleanup during shutdown deferred: %s", exc)
+    return cleaned
 
 
 def mark_interrupted_jobs_incomplete(db: Session) -> int:
@@ -182,6 +218,9 @@ def start_live_evaluation(
             db=db,
             user_id=user_id,
         )
+
+    if _SHUTDOWN_REQUESTED.is_set():
+        raise RuntimeError("Evaluation service is shutting down and not accepting new jobs.")
 
     # Verify config hashes before running
     if baseline_version.config_hash != compute_version_hash_from_model(baseline_version):

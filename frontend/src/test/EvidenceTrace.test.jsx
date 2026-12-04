@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App from '../App';
-import { SCENARIOS } from '../demoResults';
+import { SCENARIOS } from '../scenarioCatalog';
 
 function runFor(candidate = 'v1.1', options = {}) {
   const regression = candidate === 'v1.1';
@@ -42,7 +42,7 @@ async function loadRun(user, result) {
 }
 
 beforeEach(() => vi.stubGlobal('fetch', vi.fn()));
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 describe('Evidence-based Trace Explorer improvements', () => {
   it('highlights a critical API/agent contradiction and its release impact', async () => {
@@ -98,11 +98,12 @@ describe('Evidence-based Trace Explorer improvements', () => {
   });
 
   it('keeps synthetic demo traces clearly labeled as non-live', async () => {
+    vi.stubEnv('VITE_ENABLE_SAMPLE_PREVIEWS', 'true');
     const user = userEvent.setup();
     render(<App />);
     await user.click(screen.getByRole('button', { name: 'Preview Demo Data' }));
     await user.click(screen.getByRole('button', { name: /open trace explorer/i }));
-    expect(screen.getByText(/DEMO DATA.*NOT A LIVE EVALUATION/)).toBeInTheDocument();
+    expect(screen.getAllByText(/Sample data — not a live evaluation/).length).toBeGreaterThan(0);
     expect(fetch).not.toHaveBeenCalled();
   });
 });

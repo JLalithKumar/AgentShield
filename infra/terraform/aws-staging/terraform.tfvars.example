@@ -1,0 +1,23 @@
+# Example staging variable overrides (copy to terraform.tfvars locally; never commit secret values or *.tfvars).
+aws_region                  = "ap-south-1"
+project_name                = "agentshield"
+environment                 = "staging"
+release_checkpoint          = "v2.0.0-rc.1"
+
+# Stage 1 infrastructure bootstrap starts with 0 tasks and empty image digest.
+# Stage 2 activation sets backend_image_tag_or_digest = "sha256:<digest>" and ecs_desired_count = 1
+# AFTER pushing the backend image to ECR and injecting GROQ_API_KEY into Secrets Manager.
+backend_image_tag_or_digest = ""
+ecs_desired_count           = 0
+
+ecs_cpu                     = 1024
+ecs_memory                  = 2048
+groq_model                  = "openai/gpt-oss-20b"
+groq_reasoning_effort       = "low"
+rds_instance_class          = "db.t4g.micro"
+rds_deletion_protection     = true
+rds_skip_final_snapshot     = false
+monthly_budget_limit_usd    = "40"
+
+# Required: specify at least one real operator email address for AWS Budgets cost alerts (alerts only, not caps).
+budget_alert_emails         = ["ops-alerts@example.com"]

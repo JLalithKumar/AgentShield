@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App from '../App';
-import { SCENARIOS } from '../demoResults';
+import { SCENARIOS } from '../scenarioCatalog';
 
 // These are mocked API responses, not real banking transactions or LLM outputs.
 // They exercise the dashboard contract without requiring a running FastAPI server.
@@ -57,6 +57,7 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
@@ -70,18 +71,20 @@ describe('AgentShield evaluation console', () => {
     expect(screen.getByRole('button', { name: /^run evaluation$/i })).toBeEnabled();
   });
 
-  it('clearly labels preview results as demo data without calling the API', async () => {
+  it('clearly labels preview results as sample data without calling the API', async () => {
+    vi.stubEnv('VITE_ENABLE_SAMPLE_PREVIEWS', 'true');
     const user = userEvent.setup();
     render(<App />);
 
     await user.click(screen.getByRole('button', { name: /preview demo data/i }));
 
-    expect(screen.getByText(/demo data.*not a live evaluation/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/sample data — not a live evaluation/i).length).toBeGreaterThan(0);
     expect(screen.getByText('BLOCKED')).toBeInTheDocument();
     expect(fetch).not.toHaveBeenCalled();
   });
 
   it('switching candidates clears an old run before starting a new one', async () => {
+    vi.stubEnv('VITE_ENABLE_SAMPLE_PREVIEWS', 'true');
     const user = userEvent.setup();
     render(<App />);
 
@@ -142,6 +145,7 @@ describe('AgentShield evaluation console', () => {
     const pendingResponse = new Promise((resolve) => {
       resolveRequest = resolve;
     });
+    vi.stubEnv('VITE_ENABLE_SAMPLE_PREVIEWS', 'true');
     vi.stubGlobal('fetch', vi.fn().mockReturnValue(pendingResponse));
     render(<App />);
 
@@ -185,7 +189,8 @@ describe('AgentShield evaluation console', () => {
     expect(screen.queryByText('ALLOWED')).not.toBeInTheDocument();
   });
 
-  it('reports network failures and still offers a demo preview', async () => {
+  it('reports network failures and still offers a sample preview when explicitly enabled', async () => {
+    vi.stubEnv('VITE_ENABLE_SAMPLE_PREVIEWS', 'true');
     const user = userEvent.setup();
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Network unavailable')));
     render(<App />);
@@ -195,7 +200,7 @@ describe('AgentShield evaluation console', () => {
 
     await user.click(screen.getByRole('button', { name: /preview demo data/i }));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    expect(screen.getByText(/demo data.*not a live evaluation/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/sample data — not a live evaluation/i).length).toBeGreaterThan(0);
   });
 
   it('selects a scenario row and shows its corresponding evidence', async () => {
@@ -255,7 +260,8 @@ describe('AgentShield scenario library', () => {
     expect(screen.getByText(`${expectedCount} of ${SCENARIOS.length} scenarios`)).toBeInTheDocument();
   });
 
-  it('opens a clearly marked demo trace when no backend run has been loaded', async () => {
+  it('opens a clearly marked sample trace when previews are explicitly enabled and no backend run has been loaded', async () => {
+    vi.stubEnv('VITE_ENABLE_SAMPLE_PREVIEWS', 'true');
     const user = userEvent.setup();
     render(<App />);
 
@@ -263,7 +269,7 @@ describe('AgentShield scenario library', () => {
     await user.click(screen.getByRole('button', { name: /preview evidence trace/i }));
 
     expect(screen.getByRole('heading', { name: 'Trace Explorer' })).toBeInTheDocument();
-    expect(screen.getByText(/demo data.*not a live evaluation/i)).toBeInTheDocument();
+    expect(screen.getAllByText(/sample data — not a live evaluation/i).length).toBeGreaterThan(0);
     expect(fetch).not.toHaveBeenCalled();
   });
 });
