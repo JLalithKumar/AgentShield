@@ -7,6 +7,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 
 from backend.app.api.deps import get_current_user
+from backend.app.core.config import settings
 from backend.app.database.models import (
     Deployment,
     DeploymentAuditLog,

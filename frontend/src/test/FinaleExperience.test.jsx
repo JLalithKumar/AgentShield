@@ -170,7 +170,7 @@ describe('Grand Finale interaction regressions', () => {
     await screen.findAllByRole('option', { name: /v2/ });
     await user.selectOptions(screen.getByLabelText('Live Evaluation Scope'), 'live_single');
     await user.click(screen.getByRole('button', { name: 'Run Live Evaluation' }));
-    expect(await screen.findByText('1 / 1 scenarios', {}, { timeout: 5000 })).toBeVisible();
+    expect(await screen.findByText(/1 \/ 1 scenarios \(100%\)/, {}, { timeout: 5000 })).toBeVisible();
     expect(screen.getByRole('progressbar', { name: 'Evaluation scenarios completed' })).toHaveAttribute('value', '1');
     expect(onRunComplete).toHaveBeenCalledWith(expect.objectContaining({ completed_scenarios: 1, release_decision: 'REVIEW' }));
   }, 10000);

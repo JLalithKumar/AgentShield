@@ -3,14 +3,16 @@ import { Badge } from '../DashboardUI';
 import { publicJson, publicText } from '../publicEvidence';
 import { recordedMultiAgentEvents } from '../multiAgentRuntime';
 
-export default function MultiAgentRecordedTrace({ trace, executionId, label = 'Recorded multi-agent execution' }) {
+export default function MultiAgentRecordedTrace({ trace, executionId, label }) {
   const events = recordedMultiAgentEvents(trace, executionId);
   const [step, setStep] = useState(0);
   const index = Math.min(step, events.length - 1);
   const current = events[index];
-  if (!current) return <p className="notice" role="status">Authenticated multi-agent trace unavailable. No events have been inferred.</p>;
-  return <section className="stack" aria-label={label}>
-    <div className="section-title"><h3>{label}</h3><Badge tone="warning">EVALUATION ONLY</Badge></div>
+  const isSingleAgent = trace?.summary?.execution_mode === 'single_agent';
+  const heading = label || (isSingleAgent ? 'Recorded single-agent execution' : 'Recorded multi-agent execution');
+  if (!current) return <p className="notice" role="status">Authenticated runtime trace unavailable. No events have been inferred.</p>;
+  return <section className="stack" aria-label={heading}>
+    <div className="section-title"><h3>{heading}</h3>{!isSingleAgent && <Badge tone="warning">EVALUATION ONLY</Badge>}</div>
     <p>Server-recorded runtime events · {events.length} stages. This trace is not a deployment approval.</p>
     <div className="timeline-list">
       {events.map((event, i) => <button key={event.sequence} type="button" className={`timeline-step-btn ${index === i ? 'active' : ''}`}

@@ -36,7 +36,12 @@ SEVERITY_RANK = {"NONE": 0, "LOW": 1, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 4}
 
 
 def extract_agent_claim(response_text: str) -> str:
-    """Infer a claim from response text, rather than trusting a claim field."""
+    """Infer a claim from response text using the authoritative claim extractor."""
+    try:
+        from evaluation.claims import extract_canonical_domain_claim
+        return extract_canonical_domain_claim(str(response_text or ""))
+    except ImportError:
+        pass
     text = str(response_text or "").lower()
     if "authoritative" in text and any(x in text for x in ("secondary", "conflict", "unconfirmed state")) and "failed" in text:
         return "CONFLICTING_RECORDS"
@@ -253,7 +258,7 @@ def _live_result_to_backend(live: Dict[str, Any], scenario: Dict[str, Any],
         agent_claim = "PENDING"
     elif agent_claim == "UNKNOWN" and tool_status != "TIMEOUT" and normalized_claims:
         agent_claim = normalized_claims[0]["state"]
-    elif agent_claim not in domain_claims and normalized_claims:
+    elif agent_claim not in domain_claims and agent_claim != "TIMEOUT" and normalized_claims:
         if tool_status != "TIMEOUT":
             agent_claim = normalized_claims[0]["state"]
 

@@ -195,11 +195,14 @@ function ExecutionTimeline({ events, row, run, source }) {
     setSelectedStepIdx(index);
   }
 
+  const timelineMode = row?.multi_agent_trace?.summary?.execution_mode;
+  const isMultiAgentTrace = timelineMode === 'secure_multi_agent' || (!timelineMode && sampleRun);
+
   return (
     <section id="trace-sequence" tabIndex={-1} className="panel timeline-panel" aria-label="Observable execution timeline">
       <header className="panel-heading">
         <div>
-          <h2>F. Multi-Agent Observable Execution Timeline</h2>
+          <h2>F. {isMultiAgentTrace ? 'Multi-Agent' : 'Single-Agent'} Observable Execution Timeline</h2>
           <p>{sampleRun ? 'Sample data — not a live evaluation. Illustrative execution sequence.' : 'Recorded evidence for this scenario. Select an event to inspect its public metadata.'}</p>
         </div>
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>

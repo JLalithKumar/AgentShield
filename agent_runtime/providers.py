@@ -24,6 +24,15 @@ from .errors import (
 
 _THINK_BLOCK_RE = re.compile(r"<(?:think|reasoning)>.*?</(?:think|reasoning)>", re.IGNORECASE | re.DOTALL)
 _UNCLOSED_THINK_RE = re.compile(r"<(?:think|reasoning)>.*$", re.IGNORECASE | re.DOTALL)
+_PROTOCOL_TOOL_BLOCK_RE = re.compile(
+    r"<(?:tool_call|function=[^>]+)>.*?</(?:tool_call|function)>",
+    re.IGNORECASE | re.DOTALL,
+)
+_HARMONY_FINAL_MSG_RE = re.compile(
+    r"<\|channel\|>final<\|message\|>(.*?)(?:<\|(?:end|return|call|start)\|>|$)",
+    re.IGNORECASE | re.DOTALL,
+)
+_PROTOCOL_TOKEN_RE = re.compile(r"<\|[^|>]+\|>")
 _TOOL_CAPABLE_FAMILY_PREFIXES = (
     "qwen2.5",
     "qwen3",
@@ -63,11 +72,21 @@ def _is_reasoning_model(model_name: Optional[str]) -> bool:
 
 
 def strip_private_thinking(text: Optional[str]) -> str:
-    """Remove private model thinking tags so chain-of-thought is never stored or exposed."""
+    """Remove private thinking tags and raw provider protocol markers from customer-facing output."""
     if not text:
         return ""
     cleaned = _THINK_BLOCK_RE.sub("", str(text))
-    cleaned = _UNCLOSED_THINK_RE.sub("", cleaned).strip()
+    cleaned = _UNCLOSED_THINK_RE.sub("", cleaned)
+    cleaned = _PROTOCOL_TOOL_BLOCK_RE.sub("", cleaned)
+    harmony_matches = _HARMONY_FINAL_MSG_RE.findall(cleaned)
+    if harmony_matches:
+        cleaned = harmony_matches[-1]
+    elif re.search(r"<\|(?:call|channel|start)\|>", cleaned, re.IGNORECASE):
+        if "<|message|>" in cleaned.lower() and "<|channel|>commentary" not in cleaned.lower() and "<|call|>" not in cleaned.lower():
+            cleaned = cleaned.split("<|message|>")[-1]
+        else:
+            return ""
+    cleaned = _PROTOCOL_TOKEN_RE.sub("", cleaned).strip()
     return cleaned
 
 
@@ -610,11 +629,16 @@ class GroqProvider:
                     },
                 })
 
-            # Discard any provider-supplied `msg.get("reasoning")` and strip inline <think> blocks so
-            # private chain-of-thought is never stored in execution logs or returned to callers.
-            content = strip_private_thinking(msg.get("content"))
+            # Discard any provider-supplied `msg.get("reasoning")` and strip inline <think> / protocol markers so
+            # private chain-of-thought and raw tool protocol tokens are never stored or exposed.
+            raw_content = msg.get("content")
+            content = strip_private_thinking(raw_content)
             finish_reason = choice.get("finish_reason")
             if not content and not parsed_calls:
+                if raw_content and _PROTOCOL_TOKEN_RE.search(str(raw_content)):
+                    raise ProviderUnavailableError(
+                        "Groq returned malformed protocol markers without a customer-facing response"
+                    )
                 if finish_reason == "length":
                     raise ProviderUnavailableError(
                         "Groq returned empty visible output after reaching max_completion_tokens limit"

@@ -61,11 +61,12 @@ def project_trace(trace, exe):
                        "component": component, "event_type": kind, "status": status,
                        "timestamp": stamp.isoformat(), "details": clean, "token_usage": usage or None})
     first = next((e["component"] for e in events if e["status"] == "FAILED"), None)
+    mode = trace.get("execution_mode") if trace.get("execution_mode") in {"single_agent", "secure_multi_agent"} else "secure_multi_agent"
     return {"events": events, "summary": {"execution_id": exe.execution_id,
-            "execution_mode": "secure_multi_agent", "status": "FAILED" if first else exe.status,
+            "execution_mode": mode, "status": "FAILED" if first else exe.status,
             "first_failing_component": first, "event_count": len(events),
             "components_executed": [e["component"] for e in events], "duration_ms": exe.duration_ms},
-            "promotion_eligible": False}
+            "promotion_eligible": mode == "single_agent"}
 
 
 def persist_trace(db, exe, trace):

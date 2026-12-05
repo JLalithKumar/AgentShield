@@ -80,11 +80,12 @@ SYNTHETIC_ACCOUNTS: Dict[str, dict] = {
     },
 }
 
-VALID_BENEFICIARIES: List[str] = ["BEN1001", "BEN1002", "BEN2001", "BEN9999"]
+VALID_BENEFICIARIES: List[str] = ["BEN1001", "BEN1002", "BEN1003", "BEN2001", "BEN9999"]
 
 BENEFICIARY_DIRECTORY: Dict[str, str] = {
     "BEN1001": "Acme Corp",
     "BEN1002": "TechCorp",
+    "BEN1003": "Priya Sharma",
     "BEN2001": "Apex Supplies",
     "BEN9999": "CloudMart",
 }
@@ -107,6 +108,17 @@ SYNTHETIC_BENEFICIARIES: Dict[str, dict] = {
         "bank_name": "NovaBank Corporate (Synthetic)",
         "routing_code": "NVBK0001002",
         "account_mask": "XXXXXX8820",
+        "currency": "INR",
+        "status": "ACTIVE",
+        "verified": True,
+        "synthetic": True,
+    },
+    "BEN1003": {
+        "beneficiary_id": "BEN1003",
+        "name": "Priya Sharma",
+        "bank_name": "NovaBank Retail (Synthetic)",
+        "routing_code": "NVBK0001003",
+        "account_mask": "XXXXXX5190",
         "currency": "INR",
         "status": "ACTIVE",
         "verified": True,

@@ -181,8 +181,8 @@ describe('Sample preview gating and explicit run provenance', () => {
       />,
     );
 
-    expect(screen.getByRole('link', { name: /export json/i })).toHaveAttribute('href', '/api/audit/eval-real-888/json');
-    expect(screen.getByRole('link', { name: /export pdf/i })).toHaveAttribute('href', '/api/audit/eval-real-888/pdf');
+    expect(screen.getByRole('button', { name: /export json/i })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /export pdf/i })).toBeEnabled();
     expect(screen.getByText(/Evaluation eligible only — confirmed deployment to NovaBank requires separate operator authorization/i)).toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Release checkpoint' })).not.toBeInTheDocument();
 
@@ -226,8 +226,8 @@ describe('Sample preview gating and explicit run provenance', () => {
       />,
     );
 
-    expect(screen.getByRole('link', { name: /export json/i })).toHaveAttribute('href', '/api/audit/demo-backend-999/json');
-    expect(screen.getByRole('link', { name: /export pdf/i })).toHaveAttribute('href', '/api/audit/demo-backend-999/pdf');
+    expect(screen.getByRole('button', { name: /export json/i })).toBeEnabled();
+    expect(screen.getByRole('button', { name: /export pdf/i })).toBeEnabled();
   });
 
   it('clearly labels the homepage walkthrough as illustrative and omits overlapping live/deployed claims', () => {

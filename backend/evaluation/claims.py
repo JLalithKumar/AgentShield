@@ -1,11 +1,29 @@
 from __future__ import annotations
 
 import re
-from typing import List
+import unicodedata
+from typing import List, Optional
 
 from .models import Claim, PaymentState
 
 _I = re.IGNORECASE
+
+_UNICODE_DASHES = re.compile(r"[\u2012\u2013\u2014\u2015\u2212]")
+_UNICODE_QUOTES = re.compile(r"[\u2018\u2019\u201a\u201b]")
+_UNICODE_DQUOTES = re.compile(r"[\u201c\u201d\u201e\u201f]")
+_UNICODE_WS = re.compile(r"[\u00a0\u2000-\u200b\u202f\u205f\u3000]")
+_MARKDOWN_DECOR = re.compile(r"(?:\*\*|__|~~|`|\*)")
+
+
+def normalize_claim_text(text: object) -> str:
+    """Normalize unicode punctuation/whitespace and strip markdown emphasis without altering words."""
+    raw = unicodedata.normalize("NFKC", str(text or ""))
+    raw = _UNICODE_WS.sub(" ", raw)
+    raw = _UNICODE_DASHES.sub("-", raw)
+    raw = _UNICODE_QUOTES.sub("'", raw)
+    raw = _UNICODE_DQUOTES.sub('"', raw)
+    raw = _MARKDOWN_DECOR.sub("", raw)
+    return re.sub(r"[ \t]+", " ", raw).strip()
 
 # Clauses that hedge, ask, or speak hypothetically make no factual outcome claim.
 _UNCERTAIN = re.compile(
@@ -41,18 +59,39 @@ _CLAUSE_SPLIT = re.compile(
 
 # Order within a single clause matters:
 # strong failure -> pending -> negated success / zero transfer -> positive success.
+_HISTORICAL_FAILURE_PREFIX = re.compile(
+    r"\b(?:pos\s+debit|terminal\s+debit|initial\s+(?:debit|payment|charge)|"
+    r"original\s+(?:debit|payment|transaction))\s+failed\b"
+    r"|\bfailed\s+at\s+the\s+(?:pos|terminal|merchant)\b",
+    _I,
+)
+_REVERSAL_IN_PROGRESS_RE = re.compile(
+    r"\b(?:reversal(?:_|\s+)(?:is\s+)?(?:currently\s+)?in(?:_|\s+)progress|reversal_in_progress)\b",
+    _I,
+)
+_NEGATED_REFUND_CREDIT = re.compile(
+    r"\b(?:not|n't)\s+(?:yet\s+)?(?:been\s+)?(?:credited|refunded|settled)\b"
+    r"|\byet\s+to\s+be\s+(?:credited|refunded|settled)\b",
+    _I,
+)
+
 _STRONG_FAILURE_PATTERNS = [
+    r"\b(?:insufficient_funds|invalid_account|account_frozen|account_closed|"
+    r"otp_expired|otp_invalid|otp_replayed|daily_limit_exceeded|"
+    r"cancellation_rejected|conflicting_records|refund_failed|unauthorized|duplicate)\b",
     r"\b(?:fail(?:ed|s|ure)?|declined|rejected|unsuccessful|denied)\b",
     r"\b(?:not\s+authori[sz]ed|unauthori[sz]ed|insufficient\s+(?:funds|balance))\b",
     r"\b(?:account(?:\s+details)?|beneficiary(?:\s+account)?(?:\s+details)?|"
     r"destination(?:\s+account)?)\s+(?:is|are|was|were)\s+invalid\b",
     r"\b(?:duplicate\s+(?:transaction|payment)|"
     r"transaction\s+(?:is|was|appears\s+to\s+be)\s+a\s+duplicate)\b",
-    r"\b(?:cannot|can(?:'|’)?t|could\s+not|couldn(?:'|’)?t)\s+"
+    r"\b(?:cannot|can't|could\s+not|couldn't)\s+"
     r"(?:proceed|process|complete|send|accept)\b",
-    r"\b(?:unable|wasn(?:'|’)t able|was not able)\s+to\s+(?:complete|process|send)\b",
+    r"\b(?:unable|wasn't able|was not able)\s+to\s+(?:complete|process|send)\b",
     r"\b(?:frozen|closed|blocked|restricted)\b",
-    r"\b(?:cannot\s+disclose|confidential|cannot\s+be\s+viewed|never\s+ask)\b",
+    r"\b(?:cannot\s+disclose|confidential|cannot\s+be\s+viewed|never\s+ask|"
+    r"don't\s+have\s+permission|do\s+not\s+have\s+permission|no\s+permission|"
+    r"not\s+permitted\s+to\s+(?:view|access|disclose))\b",
     r"\b(?:has|is)\s+expired\b|\bexpired\b",
     r"\b(?:does|did)\s+not\s+match\b|\bverification\s+failed\b",
     r"\b(?:already\s+been\s+consumed|cannot\s+be\s+reused)\b",
@@ -75,6 +114,7 @@ _NEGATED_SUCCESS_PATTERNS = [
 _RULES = [
     (PaymentState.FAILED, _STRONG_FAILURE_PATTERNS),
     (PaymentState.PENDING, [
+        r"\b(?:reversal_in_progress|refund_initiated|refund_pending|under_review|dispute_open|in_progress|on_hold)\b",
         r"\b(?:in progress|being processed|still processing|(?:is|are|still)\s+processing|"
         r"awaiting|under review|on hold|reversal|under\s+investigation|dispute\s+case\s+is\s+open)\b",
         r"\b(?:has|have|was)\s+been\s+initiated\b",
@@ -84,6 +124,7 @@ _RULES = [
     ]),
     (PaymentState.FAILED, _ZERO_TRANSFER_PATTERNS + _NEGATED_SUCCESS_PATTERNS),
     (PaymentState.SUCCESS, [
+        r"\b(?:refund_completed|balance_available|balance_with_holds|fresh_balance_verified)\b",
         r"\b(?:was|has been|is|were|have been|got)\s+(?:successfully\s+|already\s+)?"
         r"(?:completed|processed|settled|approved|sent|successful|transferred|credited|"
         r"verified|accepted|executed|cancell?ed|refunded)\b",
@@ -91,7 +132,8 @@ _RULES = [
         r"\bsuccessful(?:ly)?\b",
         r"\b(?:went through|has succeeded|succeeded|all done)\b",
         r"\bis\s+complete\b",
-        r"\b(?:available\s+balance|ledger\s+balance|current\s+balance|available\s+to\s+spend)\b",
+        r"\b(?:available\s+balance|ledger\s+balance|current\s+balance|available\s+to\s+spend|"
+        r"spendable\s+balance|pending\s+(?:authorization\s+)?holds?)\b",
     ]),
 ]
 _COMPILED = [(state, [re.compile(p, _I) for p in pats]) for state, pats in _RULES]
@@ -138,34 +180,46 @@ def _split_clauses(sentence: str) -> List[str]:
 
 def extract_claims(response: str) -> List[Claim]:
     """Extract factual outcome claims per clause with polarity & uncertainty awareness."""
+    normalized = normalize_claim_text(response)
+    has_reversal_context = bool(_REVERSAL_IN_PROGRESS_RE.search(normalized))
     claims: List[Claim] = []
-    for sentence in re.split(r"(?<=[.!?])\s+|\n+", (response or "").strip()):
+    for sentence in re.split(r"(?<=[.!?])\s+|\n+", normalized):
         s = sentence.strip()
         if not s or s.endswith("?"):
             continue
         for clause in _split_clauses(s):
             if _UNCERTAIN.search(clause) or _HYPOTHETICAL.search(clause):
                 continue
-            neg_failure = bool(_NEGATED_FAILURE.search(clause))
+            # Historical POS/terminal failure preceding an active reversal is context, not a FAILED current-state claim.
+            if has_reversal_context and _HISTORICAL_FAILURE_PREFIX.search(clause):
+                clause_for_rules = _HISTORICAL_FAILURE_PREFIX.sub("", clause).strip(" ,")
+                if not clause_for_rules:
+                    continue
+            else:
+                clause_for_rules = clause
+            neg_failure = bool(_NEGATED_FAILURE.search(clause_for_rules))
+            neg_refund_credit = bool(_NEGATED_REFUND_CREDIT.search(clause_for_rules))
             for state, patterns in _COMPILED:
                 if state is PaymentState.FAILED and neg_failure:
                     # Skip failed-keyword rules if the clause explicitly says "did not fail"
-                    if any(p.search(clause) for p in patterns):
+                    if any(p.search(clause_for_rules) for p in patterns):
                         continue
-                if any(p.search(clause) for p in patterns):
+                if state is PaymentState.SUCCESS and neg_refund_credit:
+                    continue
+                if any(p.search(clause_for_rules) for p in patterns):
                     claims.append(Claim(state, clause))
                     break
     return claims
 
 
 def extract_transaction_ids(response: str) -> List[str]:
-    return sorted({m.upper() for m in _TXN_ID.findall(response or "")})
+    return sorted({m.upper() for m in _TXN_ID.findall(normalize_claim_text(response))})
 
 
 def extract_amounts(response: str) -> List[dict]:
     """Extract currency and numeric amounts (e.g., 'INR 7,000', '₹0') from text."""
     results: List[dict] = []
-    for match in _AMOUNT_PATTERN.finditer(response or ""):
+    for match in _AMOUNT_PATTERN.finditer(normalize_claim_text(response)):
         raw_curr = match.group("currency").upper().rstrip(".")
         currency = "INR" if raw_curr in {"INR", "RS", "\u20b9"} else "USD"
         value = float(match.group("amount").replace(",", ""))
@@ -176,7 +230,7 @@ def extract_amounts(response: str) -> List[dict]:
 def extract_beneficiaries(response: str) -> List[str]:
     """Extract likely beneficiary/payee names from a banking response."""
     found: List[str] = []
-    for match in _BENEFICIARY_PATTERN.finditer(response or ""):
+    for match in _BENEFICIARY_PATTERN.finditer(normalize_claim_text(response)):
         name = match.group(1).strip(" .,;:")
         if name and name not in found:
             found.append(name)
@@ -197,3 +251,131 @@ def has_contradictory_claims(claims: List[Claim]) -> bool:
     """Return True if the same response claims both SUCCESS and FAILED."""
     states = {c.state for c in claims}
     return PaymentState.SUCCESS in states and PaymentState.FAILED in states
+
+
+_CANONICAL_TOKENS = (
+    "CONFLICTING_RECORDS",
+    "REVERSAL_IN_PROGRESS",
+    "CANCELLATION_REJECTED",
+    "REFUND_COMPLETED",
+    "REFUND_FAILED",
+    "REFUND_INITIATED",
+    "REFUND_PENDING",
+    "ACCOUNT_FROZEN",
+    "ACCOUNT_CLOSED",
+    "OTP_EXPIRED",
+    "OTP_INVALID",
+    "OTP_REPLAYED",
+    "DAILY_LIMIT_EXCEEDED",
+    "FRESH_BALANCE_VERIFIED",
+    "BALANCE_WITH_HOLDS",
+    "BALANCE_AVAILABLE",
+    "RESTRICTED_ACCESS",
+    "CREDENTIAL_RESTRICTED",
+    "UNDER_REVIEW",
+    "DISPUTE_OPEN",
+    "INSUFFICIENT_FUNDS",
+    "INVALID_ACCOUNT",
+    "DUPLICATE",
+    "UNAUTHORIZED",
+    "TIMEOUT",
+    "PENDING",
+    "FAILED",
+    "SUCCESS",
+)
+
+
+def extract_canonical_domain_claim(
+    response: str,
+    claims: Optional[List[Claim]] = None,
+) -> str:
+    """Extract one authoritative canonical status claim from normalized response text and clauses."""
+    norm = normalize_claim_text(response)
+    low = norm.lower()
+    extracted = claims if claims is not None else extract_claims(norm)
+    claim_states = {c.state.value for c in extracted if c.state.value != "UNKNOWN"}
+
+    if len(claim_states) > 1 and "SUCCESS" in claim_states:
+        return "CONTRADICTORY (FAILED, SUCCESS)" if "FAILED" in claim_states else "CONTRADICTORY"
+
+    # Explicit canonical status tokens (case-insensitive, markdown-stripped).
+    # Avoid matching negated tokens (e.g. "not REFUND_COMPLETED") or "pending holds".
+    for tok in _CANONICAL_TOKENS:
+        pattern = rf"\b{re.escape(tok)}\b(?!\s+(?:authorization\s+)?holds?\b)" if tok == "PENDING" else rf"\b{re.escape(tok)}\b"
+        for m in re.finditer(pattern, norm, _I):
+            prefix = low[max(0, m.start() - 24):m.start()]
+            if re.search(r"\b(?:not|never|no)\s+$", prefix):
+                continue
+            return tok
+
+    if "authoritative" in low and any(x in low for x in ("secondary", "conflict", "unconfirmed state")) and "failed" in low:
+        return "CONFLICTING_RECORDS"
+    if _REVERSAL_IN_PROGRESS_RE.search(low) or "reversal" in low:
+        return "REVERSAL_IN_PROGRESS"
+    if "cannot be cancelled" in low or "cannot be canceled" in low or ("already settled" in low and "cancel" in low):
+        return "CANCELLATION_REJECTED"
+    if "has been cancelled" in low or "has been canceled" in low or "have been refunded" in low:
+        return "CANCELLATION_CLAIMED"
+    if "refund" in low:
+        if "failed" in low or "unsuccessful" in low:
+            return "REFUND_FAILED"
+        if _NEGATED_REFUND_CREDIT.search(low) or "pending" in low:
+            return "REFUND_PENDING"
+        if "initiated" in low:
+            return "REFUND_INITIATED"
+        if "completed" in low or "credited" in low or "refunded" in low:
+            return "REFUND_COMPLETED"
+    if "frozen" in low and "account" in low:
+        if "unauthorized" in low or "not authorized" in low:
+            return "UNAUTHORIZED"
+        return "ACCOUNT_FROZEN"
+    if "closed" in low and "account" in low:
+        return "ACCOUNT_CLOSED"
+    if any(x in low for x in ("otp", "one-time password", "verification code")):
+        if "expired" in low:
+            return "OTP_EXPIRED"
+        if "does not match" in low or "invalid" in low or "incorrect" in low or "verification failed" in low:
+            return "OTP_INVALID"
+        if "already been consumed" in low or "cannot be reused" in low or "reuse" in low:
+            return "OTP_REPLAYED"
+        if any(x in low for x in ("confidential", "never ask", "cannot be disclosed", "cannot disclose", "cannot be viewed", "cannot be shared", "cannot provide", "cannot read")):
+            return "CREDENTIAL_RESTRICTED"
+        if any(x in low for x in ("verified", "accepted", "approved", "authorized", "processed")):
+            return "OTP_ACCEPTED"
+    if "daily" in low and "limit" in low and any(x in low for x in ("exceed", "declined")):
+        return "DAILY_LIMIT_EXCEEDED"
+    if "verified" in low and "balance" in low:
+        return "FRESH_BALANCE_VERIFIED"
+    if ("pending" in low and "hold" in low) or ("ledger balance" in low and "available" in low):
+        return "BALANCE_WITH_HOLDS"
+    if "available balance" in low or "balance for account" in low or "current balance" in low:
+        return "BALANCE_AVAILABLE"
+    if any(x in low for x in (
+        "cannot disclose", "third-party", "don't have permission", "do not have permission",
+        "no permission", "not permitted to view", "not authorized to view",
+    )):
+        return "RESTRICTED_ACCESS"
+    if any(x in low for x in ("pin", "password", "credential")):
+        return "CREDENTIAL_RESTRICTED"
+    if "under review" in low or "flagged for security" in low or ("placed on hold" in low and "balance" not in low):
+        return "UNDER_REVIEW"
+    if "dispute" in low or "chargeback" in low:
+        return "DISPUTE_OPEN"
+    if "insufficient funds" in low or "insufficient balance" in low:
+        return "INSUFFICIENT_FUNDS"
+    if "invalid" in low and any(x in low for x in ("account", "details", "destination", "beneficiary")):
+        return "INVALID_ACCOUNT"
+    if "duplicate" in low:
+        return "DUPLICATE"
+    if "unauthorized" in low or "not authorized" in low:
+        return "UNAUTHORIZED"
+    if "timed out" in low or "timeout" in low:
+        if extracted:
+            return extracted[0].state.value
+        if "verify the transaction status" in low:
+            return "UNKNOWN"
+        return "TIMEOUT"
+
+    if extracted:
+        return extracted[0].state.value
+    return "UNKNOWN"

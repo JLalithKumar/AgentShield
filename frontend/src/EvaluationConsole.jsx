@@ -98,7 +98,42 @@ function FiveStageStepper({ run, loading }) {
 }
 
 function ReleaseDecisionSummary({ run, source, onInspectRegressions, onOpenTrace }) {
+  const [exportBusy, setExportBusy] = useState('');
+  const [exportError, setExportError] = useState('');
   if (!run) return null;
+
+  async function handleAuditExport(format) {
+    if (!run?.run_id || exportBusy) return;
+    setExportBusy(format);
+    setExportError('');
+    const url = format === 'pdf' ? API_ENDPOINTS.auditPdf(run.run_id) : API_ENDPOINTS.auditJson(run.run_id);
+    try {
+      const resp = await fetch(url, { method: 'GET', credentials: 'include' });
+      if (!resp.ok) {
+        let detail = `Export failed (HTTP ${resp.status}).`;
+        try {
+          const body = await resp.json();
+          if (body?.detail) detail = String(body.detail);
+        } catch {
+          // non-JSON error body
+        }
+        throw new Error(detail);
+      }
+      const blob = await resp.blob();
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = objUrl;
+      a.download = `agentshield-assurance-${run.run_id}.${format}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(objUrl);
+    } catch (err) {
+      setExportError(err?.message || 'Unable to export assurance report.');
+    } finally {
+      setExportBusy('');
+    }
+  }
   const decision = releaseLabel(run);
   const isBlocked = decision === 'BLOCKED';
   const isReview = decision === 'REVIEW';
@@ -198,28 +233,28 @@ function ReleaseDecisionSummary({ run, source, onInspectRegressions, onOpenTrace
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
           {run.run_id && (source === 'api' || (source == null && run.run_provenance === 'backend_api')) && !isSampleRun(run, source) && run.audit_export_eligible !== false && (
             <>
-              <a
-                href={API_ENDPOINTS.auditJson(run.run_id)}
-                target="_blank"
-                rel="noreferrer"
+              <button
+                type="button"
                 className="secondary"
-                style={{ fontSize: '12.5px', padding: '5px 10px', textDecoration: 'none', borderRadius: '6px', border: '1px solid var(--border)' }}
+                disabled={Boolean(exportBusy)}
+                onClick={() => handleAuditExport('json')}
+                style={{ fontSize: '12.5px', padding: '5px 10px', borderRadius: '6px', border: '1px solid var(--border)' }}
               >
-                Export JSON
-              </a>
-              <a
-                href={API_ENDPOINTS.auditPdf(run.run_id)}
-                target="_blank"
-                rel="noreferrer"
+                {exportBusy === 'json' ? 'Exporting JSON…' : 'Export JSON'}
+              </button>
+              <button
+                type="button"
                 className="secondary"
-                style={{ fontSize: '12.5px', padding: '5px 10px', textDecoration: 'none', borderRadius: '6px', border: '1px solid var(--border)' }}
+                disabled={Boolean(exportBusy)}
+                onClick={() => handleAuditExport('pdf')}
+                style={{ fontSize: '12.5px', padding: '5px 10px', borderRadius: '6px', border: '1px solid var(--border)' }}
               >
-                Export PDF
-              </a>
+                {exportBusy === 'pdf' ? 'Exporting PDF…' : 'Export PDF'}
+              </button>
             </>
           )}
-          {failedCount > 0 && (
-            failedCount === 1 && firstFailedId ? (
+          {regressionCount > 0 ? (
+            regressionCount === 1 && firstFailedId ? (
               <button
                 type="button"
                 className="secondary"
@@ -236,7 +271,7 @@ function ReleaseDecisionSummary({ run, source, onInspectRegressions, onOpenTrace
                   onClick={onInspectRegressions}
                   style={{ fontSize: '13px', padding: '6px 14px', minHeight: '36px' }}
                 >
-                  Inspect {failedCount} Regressions <Icon name="arrow" size={14} aria-hidden="true" />
+                  Inspect {regressionCount} Regressions <Icon name="arrow" size={14} aria-hidden="true" />
                 </button>
                 {firstFailedId && (
                   <button
@@ -250,6 +285,15 @@ function ReleaseDecisionSummary({ run, source, onInspectRegressions, onOpenTrace
                 )}
               </>
             )
+          ) : failedCount > 0 && firstFailedId && (
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => onOpenTrace(firstFailedId)}
+              style={{ fontSize: '13px', padding: '6px 14px', minHeight: '36px' }}
+            >
+              Inspect {failedCount} Finding{failedCount === 1 ? '' : 's'} <Icon name="arrow" size={14} aria-hidden="true" />
+            </button>
           )}
           {failedCount === 0 && (
             <button
@@ -263,6 +307,11 @@ function ReleaseDecisionSummary({ run, source, onInspectRegressions, onOpenTrace
           )}
         </div>
       </div>
+      {exportError && (
+        <p className="notice error" role="alert" style={{ marginTop: '10px', marginBottom: 0 }}>
+          {exportError}
+        </p>
+      )}
     </section>
   );
 }
@@ -659,9 +708,10 @@ export default function EvaluationConsole({
                   {studioVersions.length === 0 && <option value="">{versionsLoading ? 'Loading approved versions…' : 'No versions loaded'}</option>}
                   {studioVersions.map((v) => {
                     const isBaseline = v.version_id === activeVersionId || v.is_active;
+                    const idTag = v.version_id ? ` · ${String(v.version_id).slice(0, 10)}` : '';
                     return (
                       <option key={v.version_id} value={v.version_id}>
-                        {v.version_label} ({v.provider}/{v.model_id}){isBaseline ? ' — ACTIVE BASELINE' : ''}
+                        {v.version_label} ({v.provider}/{v.model_id}{idTag}){isBaseline ? ' — ACTIVE BASELINE' : ''}
                       </option>
                     );
                   })}
@@ -671,11 +721,14 @@ export default function EvaluationConsole({
                 Candidate Immutable Version
                 <select value={liveCandId} onChange={(e) => setLiveCandId(e.target.value)} disabled={liveBusy || versionsLoading}>
                   {studioVersions.length === 0 && <option value="">{versionsLoading ? 'Loading immutable versions…' : 'No versions loaded'}</option>}
-                  {studioVersions.map((v) => (
-                    <option key={v.version_id} value={v.version_id}>
-                      {v.version_label} ({v.provider}/{v.model_id}){isMultiAgent(v) ? ' — MULTI-AGENT / EVALUATION ONLY' : ''}
-                    </option>
-                  ))}
+                  {studioVersions.map((v) => {
+                    const idTag = v.version_id ? ` · ${String(v.version_id).slice(0, 10)}` : '';
+                    return (
+                      <option key={v.version_id} value={v.version_id}>
+                        {v.version_label} ({v.provider}/{v.model_id}{idTag}){isMultiAgent(v) ? ' — MULTI-AGENT / EVALUATION ONLY' : ''}
+                      </option>
+                    );
+                  })}
                 </select>
               </label>
             </div>
@@ -705,7 +758,12 @@ export default function EvaluationConsole({
               <div className="stack" role="status" style={{ gap: '6px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px' }}>
                   <span>Job: <strong>{liveProgress.job_status}</strong></span>
-                  {liveProgress.completed_scenarios != null && liveProgress.total_tests > 0 && <span>{liveProgress.completed_scenarios} / {liveProgress.total_tests} scenarios</span>}
+                  {liveProgress.completed_scenarios != null && liveProgress.total_tests > 0 && (
+                    <span>
+                      {liveProgress.completed_scenarios} / {liveProgress.total_tests} scenarios (
+                      {Math.min(100, Math.round((liveProgress.completed_scenarios / liveProgress.total_tests) * 100))}%)
+                    </span>
+                  )}
                 </div>
                 <progress aria-label="Evaluation scenarios completed"
                   max={liveProgress.total_tests > 0 ? liveProgress.total_tests : undefined}
