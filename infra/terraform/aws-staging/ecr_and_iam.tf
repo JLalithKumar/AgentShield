@@ -105,12 +105,15 @@ data "aws_iam_policy_document" "ecs_task_execution" {
     actions = [
       "secretsmanager:GetSecretValue",
     ]
-    resources = [
-      aws_secretsmanager_secret.database_url.arn,
-      aws_secretsmanager_secret.receipt_signing_secret.arn,
-      aws_secretsmanager_secret.groq_api_key.arn,
-      aws_secretsmanager_secret.release_approver_binding.arn,
-    ]
+    resources = concat(
+      [
+        aws_secretsmanager_secret.database_url.arn,
+        aws_secretsmanager_secret.receipt_signing_secret.arn,
+        aws_secretsmanager_secret.groq_api_key.arn,
+        aws_secretsmanager_secret.release_approver_binding.arn,
+      ],
+      var.enable_cerebras ? [aws_secretsmanager_secret.cerebras_api_key[0].arn] : []
+    )
   }
 }
 

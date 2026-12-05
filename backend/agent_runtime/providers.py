@@ -36,6 +36,7 @@ _PROTOCOL_TOKEN_RE = re.compile(r"<\|[^|>]+\|>")
 _TOOL_CAPABLE_FAMILY_PREFIXES = (
     "qwen2.5",
     "qwen3",
+    "qwen-3",
     "llama3.1",
     "llama3.2",
     "llama3.3",
@@ -54,6 +55,7 @@ _REASONING_MODEL_PREFIXES = (
     "gpt-oss",
     "qwen/qwen3",
     "qwen3",
+    "qwen-3",
     "deepseek-r1",
 )
 
@@ -64,6 +66,18 @@ GROQ_KNOWN_TOOL_MODELS = [
     {"id": "qwen/qwen3-32b", "supports_tools": True, "supports_reasoning": True, "family": "qwen3"},
     {"id": "llama-3.1-8b-instant", "supports_tools": True, "supports_reasoning": False, "family": "llama-3.1"},
 ]
+
+CEREBRAS_KNOWN_TOOL_MODELS = [
+    {"id": "qwen-3.8-27b", "supports_tools": True, "supports_reasoning": True, "family": "qwen3.8"},
+    {"id": "gpt-oss-120b", "supports_tools": True, "supports_reasoning": True, "family": "gpt-oss"},
+]
+
+
+def _sanitize_provider_error(text: object) -> str:
+    raw = str(text or "")
+    raw = re.sub(r"\b(?:gsk|csk|sk)[-_][A-Za-z0-9_-]{6,}\b", "[REDACTED_KEY]", raw)
+    raw = re.sub(r"(?i)\bbearer\s+[A-Za-z0-9._-]+\b", "Bearer [REDACTED]", raw)
+    return raw[:400]
 
 
 def _is_reasoning_model(model_name: Optional[str]) -> bool:
@@ -353,17 +367,37 @@ class OllamaProvider:
         )
 
 
-class GroqProvider:
-    """Groq Cloud OpenAI-compatible provider with env-only credentials and rate-limit backoff."""
+class _OpenAICompatibleCloudProvider:
+    """Shared OpenAI-compatible cloud provider with pacing, header awareness, and rate-limit backoff."""
 
-    provider_name = "groq"
+    provider_name = "cloud"
+    display_name = "Cloud API"
+    api_key_env = "API_KEY"
     _cooldown_lock = threading.Lock()
     _cooldown_until: Dict[str, float] = {}
+    _next_request_at: Dict[str, float] = {}
+    _min_pacing_interval_seconds: float = 0.25
+    _thread_context = threading.local()
 
-    def __init__(self, config: Optional[RuntimeConfig] = None):
+    def __init__(self, config: Optional[RuntimeConfig] = None, *, base_url: str = "", api_key: str = ""):
         self.config = config or RuntimeConfig()
-        self.base_url = validate_provider_url(self.config.groq_base_url, self.config.allowed_hosts)
-        self.api_key = (self.config.groq_api_key or "").strip()
+        self.base_url = validate_provider_url(base_url, self.config.allowed_hosts)
+        self.api_key = (api_key or "").strip()
+
+    @classmethod
+    def set_execution_context(
+        cls,
+        *,
+        deadline_monotonic: Optional[float] = None,
+        cancel_event: Optional[threading.Event] = None,
+    ) -> None:
+        cls._thread_context.deadline_monotonic = deadline_monotonic
+        cls._thread_context.cancel_event = cancel_event
+
+    @classmethod
+    def clear_execution_context(cls) -> None:
+        cls._thread_context.deadline_monotonic = None
+        cls._thread_context.cancel_event = None
 
     def _headers(self) -> Dict[str, str]:
         return {
@@ -374,13 +408,89 @@ class GroqProvider:
     def _cooldown_key(self) -> str:
         return f"{self.base_url}:{hash(self.api_key)}"
 
-    def _wait_shared_cooldown(self) -> None:
+    @staticmethod
+    def _parse_duration_seconds(raw: Optional[str]) -> Optional[float]:
+        if raw is None:
+            return None
+        val = str(raw).strip().lower()
+        if not val:
+            return None
+        try:
+            return max(0.0, float(val))
+        except ValueError:
+            pass
+        total = 0.0
+        matched = False
+        for num, unit in re.findall(r"(\d+(?:\.\d+)?)\s*(ms|s|m|h)", val):
+            matched = True
+            v = float(num)
+            if unit == "ms":
+                total += v / 1000.0
+            elif unit == "s":
+                total += v
+            elif unit == "m":
+                total += v * 60.0
+            elif unit == "h":
+                total += v * 3600.0
+        return total if matched else None
+
+    @staticmethod
+    def _is_quota_exhausted(resp: Any) -> bool:
+        text = str(getattr(resp, "text", "") or "").lower()
+        if any(tok in text for tok in ("insufficient_quota", "exceeded your current quota", "billing", "quota_exceeded")):
+            return True
+        try:
+            err = (resp.json() or {}).get("error") or {}
+            code = str(err.get("code") or "").lower()
+            etype = str(err.get("type") or "").lower()
+            msg = str(err.get("message") or "").lower()
+            if "insufficient_quota" in code or "insufficient_quota" in etype or "quota" in msg and "exceeded" in msg:
+                return True
+        except Exception:
+            pass
+        return False
+
+    def _observe_rate_limit_headers(self, headers: Any) -> None:
+        if not headers or not hasattr(headers, "get"):
+            return
+        rem_req = headers.get("x-ratelimit-remaining-requests")
+        rem_tok = headers.get("x-ratelimit-remaining-tokens")
+        reset_req = self._parse_duration_seconds(headers.get("x-ratelimit-reset-requests"))
+        reset_tok = self._parse_duration_seconds(headers.get("x-ratelimit-reset-tokens"))
+        cooldown = 0.0
+        try:
+            if rem_req is not None and int(rem_req) <= 1 and reset_req:
+                cooldown = max(cooldown, reset_req)
+        except (TypeError, ValueError):
+            pass
+        try:
+            if rem_tok is not None and int(rem_tok) < 1200 and reset_tok:
+                cooldown = max(cooldown, reset_tok)
+        except (TypeError, ValueError):
+            pass
+        if cooldown > 0:
+            self._note_shared_cooldown(min(25.0, cooldown))
+
+    def _acquire_pacing_slot(self) -> None:
         key = self._cooldown_key()
+        deadline = getattr(self._thread_context, "deadline_monotonic", None)
+        cancel_ev = getattr(self._thread_context, "cancel_event", None)
+        if cancel_ev is not None and cancel_ev.is_set():
+            raise ProviderUnavailableError("Groq request cancelled before dispatch.")
         with self._cooldown_lock:
-            until = self._cooldown_until.get(key, 0.0)
-        delay = until - time.monotonic()
+            now = time.monotonic()
+            cooldown_until = self._cooldown_until.get(key, 0.0)
+            next_at = self._next_request_at.get(key, 0.0)
+            slot = max(now, cooldown_until, next_at)
+            self._next_request_at[key] = slot + self._min_pacing_interval_seconds
+        delay = slot - now
         if delay > 0:
+            if deadline is not None and (now + delay) >= deadline:
+                raise ProviderRateLimitError("Remaining evaluation deadline insufficient for Groq pacing cooldown.")
             time.sleep(min(25.0, delay))
+
+    def _wait_shared_cooldown(self) -> None:
+        self._acquire_pacing_slot()
 
     def _note_shared_cooldown(self, delay_seconds: float) -> None:
         if delay_seconds <= 0:
@@ -395,12 +505,12 @@ class GroqProvider:
     def health(self) -> Dict[str, Any]:
         if not self.api_key:
             return {
-                "provider": "groq",
+                "provider": self.provider_name,
                 "healthy": False,
                 "configured": False,
                 "base_url": self.base_url,
                 "models_count": 0,
-                "message": "GROQ_API_KEY is not set in backend environment variables.",
+                "message": f"{self.api_key_env} is not set in backend environment variables.",
             }
         try:
             resp = requests.get(
@@ -410,36 +520,36 @@ class GroqProvider:
             )
             if not resp.ok:
                 return {
-                    "provider": "groq",
+                    "provider": self.provider_name,
                     "healthy": False,
                     "configured": True,
                     "base_url": self.base_url,
                     "models_count": 0,
-                    "message": f"Groq API returned HTTP {resp.status_code}",
+                    "message": f"{self.display_name} returned HTTP {resp.status_code}",
                 }
             data = (resp.json() or {}).get("data") or []
             return {
-                "provider": "groq",
+                "provider": self.provider_name,
                 "healthy": True,
                 "configured": True,
                 "base_url": self.base_url,
                 "models_count": len(data),
-                "message": f"Connected to Groq API ({len(data)} model(s) discovered).",
+                "message": f"Connected to {self.display_name} ({len(data)} model(s) discovered).",
             }
         except requests.exceptions.RequestException as exc:
             return {
-                "provider": "groq",
+                "provider": self.provider_name,
                 "healthy": False,
                 "configured": True,
                 "base_url": self.base_url,
                 "models_count": 0,
-                "message": f"Groq API unreachable: {exc}",
+                "message": f"{self.display_name} unreachable: {_sanitize_provider_error(exc)}",
             }
 
     def list_models(self) -> List[Dict[str, Any]]:
         if not self.api_key:
             raise ProviderUnavailableError(
-                "GROQ_API_KEY is not configured in backend environment variables."
+                f"{self.api_key_env} is not configured in backend environment variables."
             )
         try:
             resp = requests.get(
@@ -448,10 +558,14 @@ class GroqProvider:
                 timeout=min(self.config.timeout_seconds, 10.0),
             )
         except requests.exceptions.RequestException as exc:
-            raise ProviderUnavailableError(f"Could not connect to Groq API: {exc}") from exc
+            raise ProviderUnavailableError(
+                f"Could not connect to {self.display_name}: {_sanitize_provider_error(exc)}"
+            ) from exc
 
         if not resp.ok:
-            raise ProviderUnavailableError(f"Groq /models returned HTTP {resp.status_code}: {resp.text[:300]}")
+            raise ProviderUnavailableError(
+                f"{self.display_name} /models returned HTTP {resp.status_code}: {_sanitize_provider_error(resp.text)}"
+            )
 
         entries = (resp.json() or {}).get("data") or []
         models: List[Dict[str, Any]] = []
@@ -463,7 +577,7 @@ class GroqProvider:
             models.append({
                 "id": mid,
                 "name": mid,
-                "provider": "groq",
+                "provider": self.provider_name,
                 "model_revision": entry.get("owned_by"),
                 "is_pinned_revision": False,
                 "supports_tools": _looks_tool_capable(mid),
@@ -547,29 +661,50 @@ class GroqProvider:
                 continue
 
             if resp.status_code == 429 or resp.status_code >= 500:
-                retry_after = resp.headers.get("Retry-After")
+                headers_obj = getattr(resp, "headers", None)
+                retry_after = headers_obj.get("Retry-After") if headers_obj and hasattr(headers_obj, "get") else None
                 if resp.status_code == 429:
+                    if self._is_quota_exhausted(resp):
+                        raise ProviderRateLimitError(
+                            f"{self.display_name} provider quota exhausted (non-retryable): verify billing or quota limits."
+                        )
+                    self._observe_rate_limit_headers(headers_obj)
+                    reset_req = self._parse_duration_seconds(
+                        headers_obj.get("x-ratelimit-reset-requests") if headers_obj and hasattr(headers_obj, "get") else None
+                    )
+                    reset_tok = self._parse_duration_seconds(
+                        headers_obj.get("x-ratelimit-reset-tokens") if headers_obj and hasattr(headers_obj, "get") else None
+                    )
                     delay = self._compute_backoff(attempt, retry_after=retry_after, rate_limited=True)
-                    if is_rate_limit_allowed and (time.monotonic() - req_start) + delay <= total_budget * 2.0:
+                    if reset_req or reset_tok:
+                        delay = min(25.0, max(delay, reset_req or 0.0, reset_tok or 0.0))
+                    job_deadline = getattr(self._thread_context, "deadline_monotonic", None)
+                    cancel_ev = getattr(self._thread_context, "cancel_event", None)
+                    now_m = time.monotonic()
+                    fits_deadline = job_deadline is None or (now_m + delay) < job_deadline
+                    not_cancelled = cancel_ev is None or not cancel_ev.is_set()
+                    if is_rate_limit_allowed and not_cancelled and fits_deadline and (now_m - req_start) + delay <= total_budget * 2.0:
                         self._note_shared_cooldown(delay)
                         time.sleep(delay)
                         attempt += 1
                         continue
                     raise ProviderRateLimitError(
-                        f"Groq rate limit exceeded (HTTP 429) after {attempt + 1} attempts."
+                        f"{self.display_name} rate limit exceeded (HTTP 429) after {attempt + 1} attempts."
                     )
                 if is_transient_allowed:
                     self._sleep_backoff(attempt, retry_after=retry_after)
                     attempt += 1
                     continue
                 raise ProviderUnavailableError(
-                    f"Groq API returned HTTP {resp.status_code}: {resp.text[:400]}"
+                    f"{self.display_name} returned HTTP {resp.status_code}: {_sanitize_provider_error(resp.text)}"
                 )
 
             if not resp.ok:
                 raise ProviderUnavailableError(
-                    f"Groq API rejected request (HTTP {resp.status_code}): {resp.text[:400]}"
+                    f"{self.display_name} rejected request (HTTP {resp.status_code}): {_sanitize_provider_error(resp.text)}"
                 )
+
+            self._observe_rate_limit_headers(getattr(resp, "headers", None))
 
             try:
                 body = resp.json()
@@ -664,13 +799,13 @@ class GroqProvider:
                 tool_calls=parsed_calls,
                 model=str(body.get("model") or model),
                 model_revision=body.get("system_fingerprint"),
-                provider="groq",
+                provider=self.provider_name,
                 token_usage=usage,
                 finish_reason=finish_reason,
                 raw_assistant_message=assistant_msg,
             )
 
-        raise last_error or ProviderUnavailableError("Groq invocation failed.")
+        raise last_error or ProviderUnavailableError(f"{self.display_name} invocation failed.")
 
     @staticmethod
     def _compute_backoff(
@@ -694,10 +829,38 @@ class GroqProvider:
         time.sleep(cls._compute_backoff(attempt, retry_after=retry_after, rate_limited=False))
 
 
+class GroqProvider(_OpenAICompatibleCloudProvider):
+    """Groq Cloud OpenAI-compatible provider with shared pacing, header awareness, and rate-limit backoff."""
+
+    provider_name = "groq"
+    display_name = "Groq API"
+    api_key_env = "GROQ_API_KEY"
+
+    def __init__(self, config: Optional[RuntimeConfig] = None):
+        cfg = config or RuntimeConfig()
+        super().__init__(cfg, base_url=cfg.groq_base_url, api_key=cfg.groq_api_key)
+
+
+class CerebrasProvider(_OpenAICompatibleCloudProvider):
+    """Cerebras Cloud OpenAI-compatible provider with shared pacing, header awareness, and rate-limit backoff."""
+
+    provider_name = "cerebras"
+    display_name = "Cerebras API"
+    api_key_env = "CEREBRAS_API_KEY"
+
+    def __init__(self, config: Optional[RuntimeConfig] = None):
+        cfg = config or RuntimeConfig()
+        super().__init__(cfg, base_url=cfg.cerebras_base_url, api_key=cfg.cerebras_api_key)
+
+
 def get_provider(provider_name: str, config: Optional[RuntimeConfig] = None) -> LLMProvider:
     norm = (provider_name or "").strip().lower()
     if norm == "ollama":
         return OllamaProvider(config)
     if norm == "groq":
         return GroqProvider(config)
-    raise ProviderUnavailableError(f"Unsupported LLM provider {provider_name!r}. Supported: ollama, groq.")
+    if norm == "cerebras":
+        return CerebrasProvider(config)
+    raise ProviderUnavailableError(
+        f"Unsupported LLM provider {provider_name!r}. Supported: ollama, groq, cerebras."
+    )

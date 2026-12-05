@@ -113,12 +113,17 @@ class Settings:
     GROQ_TIMEOUT_SECONDS: float = float(os.getenv("GROQ_TIMEOUT_SECONDS", "45"))
     GROQ_REASONING_EFFORT: str = os.getenv("GROQ_REASONING_EFFORT", "low").strip().lower()
     GROQ_MIN_REASONING_TOKENS: int = int(os.getenv("GROQ_MIN_REASONING_TOKENS", "1024"))
+
+    CEREBRAS_API_KEY: str = os.getenv("CEREBRAS_API_KEY", "")
+    CEREBRAS_BASE_URL: str = os.getenv("CEREBRAS_BASE_URL", "https://api.cerebras.ai/v1")
+    CEREBRAS_MODEL: str = os.getenv("CEREBRAS_MODEL", "qwen-3.8-27b")
+    CEREBRAS_TIMEOUT_SECONDS: float = float(os.getenv("CEREBRAS_TIMEOUT_SECONDS", "45"))
     LLM_MAX_RETRIES: int = int(os.getenv("LLM_MAX_RETRIES", "4"))
 
     # SSRF Protection: explicit allowlist of permissible LLM hostnames
     @property
     def LLM_ALLOWED_HOSTS(self) -> List[str]:
-        base = ["localhost", "127.0.0.1", "host.docker.internal", "ollama", "api.groq.com"]
+        base = ["localhost", "127.0.0.1", "host.docker.internal", "ollama", "api.groq.com", "api.cerebras.ai"]
         extra = os.getenv("LLM_ALLOWED_HOSTS", "")
         for item in extra.split(","):
             h = item.strip().lower()

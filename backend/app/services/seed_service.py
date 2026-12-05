@@ -52,7 +52,12 @@ def ensure_default_agent_seeded(db: Session, environment: Optional[str] = None) 
         "verify_payment",
     ]
     provider = settings.LLM_DEFAULT_PROVIDER or "ollama"
-    model_id = settings.GROQ_MODEL if provider == "groq" else settings.OLLAMA_MODEL
+    if provider == "groq":
+        model_id = settings.GROQ_MODEL
+    elif provider == "cerebras":
+        model_id = settings.CEREBRAS_MODEL
+    else:
+        model_id = settings.OLLAMA_MODEL
     tool_adapter_cfg = {"adapter_mode": "authoritative", "require_fresh_evidence": True}
     runtime_cfg = {"environment": target_env, "strict_tool_grounding": True}
 

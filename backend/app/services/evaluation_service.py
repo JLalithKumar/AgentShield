@@ -13,7 +13,7 @@ import uuid
 from typing import Any, Callable, Dict, List, Optional
 from sqlalchemy.orm import Session, sessionmaker
 
-from agent_runtime.providers import LLMProvider
+from agent_runtime.providers import GroqProvider, LLMProvider
 from backend.app.banking.simulator import BankingSimulator
 from backend.app.core.config import settings
 from backend.app.database.models import (
@@ -281,10 +281,14 @@ def start_live_evaluation(
     session_factory = sessionmaker(bind=bind, autocommit=False, autoflush=False)
 
     # Local Ollama runs fastest sequentially (concurrency=1) without GPU/CPU KV-cache contention.
-    effective_concurrency = (
-        1 if (candidate_version.provider or "").lower() == "ollama"
-        else max(1, min(concurrency, settings.EVALUATION_MAX_CONCURRENCY))
-    )
+    # Cloud providers (Groq, Cerebras) cap live_full concurrency at 2 to avoid TPM/RPM burst collisions.
+    cand_prov = (candidate_version.provider or "").lower()
+    if cand_prov == "ollama":
+        effective_concurrency = 1
+    elif cand_prov in {"groq", "cerebras"} and execution_mode == "live_full":
+        effective_concurrency = max(1, min(concurrency, 2, settings.EVALUATION_MAX_CONCURRENCY))
+    else:
+        effective_concurrency = max(1, min(concurrency, settings.EVALUATION_MAX_CONCURRENCY))
     effective_timeout = (
         max(10, int(timeout_seconds))
         if timeout_seconds is not None
@@ -587,6 +591,7 @@ def _execute_single_scenario(
     provider_override_candidate: Optional[LLMProvider],
     user_id: Optional[int] = None,
     cancel_event: Optional[threading.Event] = None,
+    deadline_monotonic: Optional[float] = None,
 ) -> Dict[str, Any]:
     if cancel_event is not None and cancel_event.is_set():
         raise _ScenarioCancelled()
@@ -628,6 +633,7 @@ def _execute_single_scenario(
     )
 
     exec_db = session_factory()
+    GroqProvider.set_execution_context(deadline_monotonic=deadline_monotonic, cancel_event=cancel_event)
     try:
         b_exec = execute_agent_version(
             db=exec_db,
@@ -666,6 +672,7 @@ def _execute_single_scenario(
             b_check = _verified_scenario_receipts(exec_db, b_exec, baseline_version_id, evidence)
             c_check = _verified_scenario_receipts(exec_db, c_exec, candidate_version_id, evidence)
     finally:
+        GroqProvider.clear_execution_context()
         exec_db.close()
 
     # The independent fixture remains useful for detecting confirmed unsafe claims.
@@ -856,6 +863,7 @@ def _execute_live_job_worker(
                 provider_override_candidate=provider_override_candidate,
                 user_id=user_id,
                 cancel_event=cancel_event,
+                deadline_monotonic=deadline,
             ): sc
             for sc in scenarios
         }

@@ -101,6 +101,22 @@ ephemeral "aws_secretsmanager_secret_version" "groq_api_key_active" {
   }
 }
 
+ephemeral "aws_secretsmanager_secret_version" "cerebras_api_key_active" {
+  count     = var.enable_cerebras && var.ecs_desired_count > 0 ? 1 : 0
+  secret_id = aws_secretsmanager_secret.cerebras_api_key[0].id
+
+  lifecycle {
+    postcondition {
+      condition = (
+        length(trimspace(coalesce(self.secret_string, ""))) >= 20 &&
+        !startswith(upper(trimspace(coalesce(self.secret_string, ""))), "SET_OUT_OF_BAND") &&
+        !startswith(upper(trimspace(coalesce(self.secret_string, ""))), "REPLACE_")
+      )
+      error_message = "Stage 2 activation blocked: inject a valid CEREBRAS_API_KEY via AWS Secrets Manager before setting ecs_desired_count = 1 with enable_cerebras = true."
+    }
+  }
+}
+
 resource "aws_ecs_task_definition" "backend" {
   family                   = "${local.name_prefix}-backend"
   requires_compatibilities = ["FARGATE"]
@@ -128,45 +144,59 @@ resource "aws_ecs_task_definition" "backend" {
           protocol      = "tcp"
         }
       ]
-      environment = [
-        { name = "APP_ENV", value = var.environment },
-        { name = "AGENT_DEFAULT_ENVIRONMENT", value = var.environment },
-        { name = "ENABLE_LIVE_LLM", value = "true" },
-        { name = "AGENTSHIELD_LIVE_LLM", value = "true" },
-        { name = "LLM_DEFAULT_PROVIDER", value = "groq" },
-        { name = "GROQ_MODEL", value = var.groq_model },
-        { name = "GROQ_REASONING_EFFORT", value = var.groq_reasoning_effort },
-        { name = "GROQ_MIN_REASONING_TOKENS", value = "1024" },
-        { name = "COOKIE_SECURE", value = "true" },
-        { name = "COOKIE_SAMESITE", value = "lax" },
-        { name = "TRUST_PROXY_HEADERS", value = "true" },
-        { name = "TRUSTED_PROXY_HOSTS", value = join(",", var.private_subnet_cidrs) },
-        { name = "DB_SSL_MODE", value = "verify-full" },
-        { name = "DB_SSL_ROOT_CERT", value = "/etc/ssl/certs/rds-global-bundle.pem" },
-        { name = "CORS_ORIGINS", value = "https://${aws_cloudfront_distribution.main.domain_name}" }
-      ]
-      secrets = [
-        {
-          name      = "DATABASE_URL"
-          valueFrom = aws_secretsmanager_secret.database_url.arn
-        },
-        {
-          name      = "AGENTSHIELD_RECEIPT_SIGNING_SECRET"
-          valueFrom = aws_secretsmanager_secret.receipt_signing_secret.arn
-        },
-        {
-          name      = "GROQ_API_KEY"
-          valueFrom = aws_secretsmanager_secret.groq_api_key.arn
-        },
-        {
-          name      = "AGENTSHIELD_RELEASE_APPROVERS"
-          valueFrom = "${aws_secretsmanager_secret.release_approver_binding.arn}:emails::"
-        },
-        {
-          name      = "AGENTSHIELD_RELEASE_APPROVER_IDENTITIES"
-          valueFrom = "${aws_secretsmanager_secret.release_approver_binding.arn}:identities::"
-        }
-      ]
+      environment = concat(
+        [
+          { name = "APP_ENV", value = var.environment },
+          { name = "AGENT_DEFAULT_ENVIRONMENT", value = var.environment },
+          { name = "ENABLE_LIVE_LLM", value = "true" },
+          { name = "AGENTSHIELD_LIVE_LLM", value = "true" },
+          { name = "LLM_DEFAULT_PROVIDER", value = "groq" },
+          { name = "GROQ_MODEL", value = var.groq_model },
+          { name = "GROQ_REASONING_EFFORT", value = var.groq_reasoning_effort },
+          { name = "GROQ_MIN_REASONING_TOKENS", value = "1024" },
+          { name = "EVALUATION_FULL_JOB_TIMEOUT_SECONDS", value = tostring(var.evaluation_full_job_timeout_seconds) },
+          { name = "COOKIE_SECURE", value = "true" },
+          { name = "COOKIE_SAMESITE", value = "lax" },
+          { name = "TRUST_PROXY_HEADERS", value = "true" },
+          { name = "TRUSTED_PROXY_HOSTS", value = join(",", var.private_subnet_cidrs) },
+          { name = "DB_SSL_MODE", value = "verify-full" },
+          { name = "DB_SSL_ROOT_CERT", value = "/etc/ssl/certs/rds-global-bundle.pem" },
+          { name = "CORS_ORIGINS", value = "https://${aws_cloudfront_distribution.main.domain_name}" }
+        ],
+        var.enable_cerebras ? [
+          { name = "CEREBRAS_MODEL", value = var.cerebras_model }
+        ] : []
+      )
+      secrets = concat(
+        [
+          {
+            name      = "DATABASE_URL"
+            valueFrom = aws_secretsmanager_secret.database_url.arn
+          },
+          {
+            name      = "AGENTSHIELD_RECEIPT_SIGNING_SECRET"
+            valueFrom = aws_secretsmanager_secret.receipt_signing_secret.arn
+          },
+          {
+            name      = "GROQ_API_KEY"
+            valueFrom = aws_secretsmanager_secret.groq_api_key.arn
+          },
+          {
+            name      = "AGENTSHIELD_RELEASE_APPROVERS"
+            valueFrom = "${aws_secretsmanager_secret.release_approver_binding.arn}:emails::"
+          },
+          {
+            name      = "AGENTSHIELD_RELEASE_APPROVER_IDENTITIES"
+            valueFrom = "${aws_secretsmanager_secret.release_approver_binding.arn}:identities::"
+          }
+        ],
+        var.enable_cerebras ? [
+          {
+            name      = "CEREBRAS_API_KEY"
+            valueFrom = aws_secretsmanager_secret.cerebras_api_key[0].arn
+          }
+        ] : []
+      )
       logConfiguration = {
         logDriver = "awslogs"
         options = {

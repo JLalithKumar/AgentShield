@@ -583,7 +583,58 @@ describe('Incomplete live coverage and retrieval safeguards (Issue 2)', () => {
 
     await waitFor(() => expect(capturedEvalBody).not.toBeNull());
     expect(capturedEvalBody.execution_mode).toBe('live_full');
-    expect(capturedEvalBody.timeout_seconds).toBe(600);
+    expect(capturedEvalBody.timeout_seconds).toBe(1200);
+  });
+
+  it('supports Cerebras provider selection and status display in AgentStudioWorkspace', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      const u = String(url);
+      if (u.endsWith('/api/agents')) {
+        return jsonResponse([{ agent_id: 'banking-assistant', name: 'Banking Assistant', is_system: true }]);
+      }
+      if (u.endsWith('/versions')) {
+        return jsonResponse([{ version_id: 'v-base', version_label: 'v1.0.0', system_prompt: 'Always verify banking tools.', provider: 'groq', model_id: 'openai/gpt-oss-20b', config_hash: 'abc123', is_active: true }]);
+      }
+      if (u.endsWith('/active-version')) {
+        return jsonResponse({ version: { version_id: 'v-base', version_label: 'v1.0.0', system_prompt: 'Always verify banking tools.', provider: 'groq', model_id: 'openai/gpt-oss-20b', config_hash: 'abc123', is_active: true } });
+      }
+      if (u.endsWith('/deployments')) {
+        return jsonResponse([{ environment: 'sandbox', active_version_id: 'v-base', approved_evaluation_id: 'RUN-1' }]);
+      }
+      if (u.includes('/api/models/health')) {
+        return jsonResponse({
+          default_provider: 'groq',
+          providers: {
+            ollama: { healthy: false, configured: true, message: 'Offline' },
+            groq: { healthy: true, configured: true, message: 'OK' },
+            cerebras: { healthy: true, configured: true, message: 'Connected to Cerebras API (2 model(s) discovered).' },
+          },
+        });
+      }
+      if (u.includes('/api/models')) {
+        return jsonResponse({
+          providers: {},
+          models: [
+            { id: 'qwen-3.8-27b', provider: 'cerebras', supports_tools: true },
+            { id: 'gpt-oss-120b', provider: 'cerebras', supports_tools: true },
+          ],
+        });
+      }
+      if (u.includes('/api/tools')) return jsonResponse({ tools: [] });
+      if (u.includes('/api/deployments/requests')) return jsonResponse([]);
+      return jsonResponse({});
+    }));
+
+    const { default: AgentStudioWorkspace } = await import('../studio/AgentStudioWorkspace');
+    const { rerender } = render(<AgentStudioWorkspace view="overview" user={{ id: 1, email: 'eng@agentshield.test' }} onNavigate={() => {}} />);
+
+    expect(await screen.findByText('Cerebras Status')).toBeInTheDocument();
+    rerender(<AgentStudioWorkspace view="configure" user={{ id: 1, email: 'eng@agentshield.test' }} onNavigate={() => {}} />);
+    const providerSelect = screen.getByRole('combobox', { name: /llm provider/i });
+    expect(screen.getByRole('option', { name: /cerebras cloud api/i })).toBeInTheDocument();
+    await user.selectOptions(providerSelect, 'cerebras');
+    expect(screen.getByRole('combobox', { name: /model identifier/i })).toHaveValue('qwen-3.8-27b');
   });
 
   it('merges missing scenarios retrieved from /results during enrichLiveRun', async () => {

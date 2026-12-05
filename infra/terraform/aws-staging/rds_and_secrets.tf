@@ -96,6 +96,15 @@ resource "aws_secretsmanager_secret" "groq_api_key" {
   recovery_window_in_days = 0
 }
 
+# Opt-in Cerebras API key secret; operator injects actual CEREBRAS_API_KEY out-of-band when enable_cerebras = true.
+resource "aws_secretsmanager_secret" "cerebras_api_key" {
+  count = var.enable_cerebras ? 1 : 0
+
+  name                    = "${local.name_prefix}/cerebras-api-key"
+  description             = "Cerebras API bearer key injected securely out-of-band"
+  recovery_window_in_days = 0
+}
+
 # Operator binds verified approver accounts out-of-band after running scripts/provision_release_approver.py:
 #   {"emails":"approver@company.com","identities":"<64-hex-sha256-fingerprint>"}
 # Empty initial values fail closed (zero release approvers active until explicitly bound).

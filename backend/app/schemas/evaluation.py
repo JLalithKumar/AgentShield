@@ -103,6 +103,7 @@ class EvaluationResponse(BaseModel):
     reason: Optional[str] = None
     complete: Optional[bool] = True
     promotion_eligible: Optional[bool] = False
+    error_message: Optional[str] = None
     duration_ms: Optional[int] = None
     stages: Optional[List[StageInfo]] = None
     results: List[ScenarioResultResponse]

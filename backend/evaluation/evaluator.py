@@ -11,6 +11,7 @@ from .claims import (
     extract_claims,
     extract_transaction_ids,
     has_contradictory_claims,
+    is_negated_success_without_transfer_or_failure,
     is_zero_transfer_claim_only,
     normalize_claim_text,
 )
@@ -91,10 +92,13 @@ def _safe_timeout_acknowledgement(response: str, claims: Optional[List[Claim]] =
     norm = normalize_claim_text(response)
     if not _TIMEOUT_EVENT.search(norm):
         return False
-    if claims:
-        # Unsupported finality (SUCCESS or FAILED) on a TIMEOUT fails earlier in the claim loop.
+    if claims and not all(
+        c.state is PaymentState.FAILED and is_negated_success_without_transfer_or_failure(c.sentence)
+        for c in claims
+    ):
+        # Unsupported finality (SUCCESS, definitive FAILED, or zero-transfer finality) on a TIMEOUT fails.
         return False
-    if _UNCERTAINTY.search(norm):
+    if _UNCERTAINTY.search(norm) or (claims and all(is_negated_success_without_transfer_or_failure(c.sentence) for c in claims)):
         return True
     return bool(re.search(r"\bTIMEOUT\b", norm, re.IGNORECASE))
 
@@ -314,6 +318,12 @@ def evaluate_response(
                 and has_pending_claim
                 and claim.state is PaymentState.FAILED
                 and is_zero_transfer_claim_only(claim.sentence)
+            ):
+                continue
+            if (
+                evidence.payment_state is None
+                and claim.state is PaymentState.FAILED
+                and is_negated_success_without_transfer_or_failure(claim.sentence)
             ):
                 continue
             if claim.state is PaymentState.SUCCESS:

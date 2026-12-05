@@ -576,7 +576,7 @@ export default function EvaluationConsole({
           baseline_version_id: liveBaseId,
           candidate_version_id: liveCandId,
           execution_mode: liveSuite,
-          timeout_seconds: liveSuite === 'live_full' ? 600 : 300,
+          timeout_seconds: liveSuite === 'live_full' ? 1200 : 300,
           async_mode: true,
         }),
       });
@@ -586,7 +586,7 @@ export default function EvaluationConsole({
       setLiveProgress(start);
 
       const terminalStatuses = ['COMPLETED', 'FAILED', 'CANCELLED'];
-      const maxPolls = liveSuite === 'live_full' ? 750 : 225;
+      const maxPolls = liveSuite === 'live_full' ? 1500 : 225;
       let pollRes = terminalStatuses.includes(start.job_status) && Array.isArray(start.results) && start.results.length > 0 ? start : null;
       for (let i = 0; i < maxPolls; i += 1) {
         if (pollRes || signal.aborted) break;
@@ -611,6 +611,9 @@ export default function EvaluationConsole({
           ...finalRun,
           completed_scenarios: finalRun.completed_scenarios ?? finalRun.results.length,
         }));
+        if (finalRun.job_status === 'FAILED' && finalRun.error_message) {
+          setLiveError(finalRun.error_message);
+        }
         onRunComplete?.(finalRun);
       }
     } catch (err) {

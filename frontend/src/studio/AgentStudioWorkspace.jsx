@@ -923,6 +923,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                 <div><small>Approved Eval ID</small><code>{activeDeployment?.approved_evaluation_id || 'Not reported'}</code></div>
                 <div><small>Ollama Status</small><Badge tone={providerHealth?.providers?.ollama?.healthy ? 'success' : 'warning'}>{providerHealth?.providers?.ollama?.healthy == null ? 'NOT REPORTED' : providerHealth.providers.ollama.healthy ? 'ONLINE' : 'OFFLINE'}</Badge></div>
                 <div><small>Groq Status</small><Badge tone={providerHealth?.providers?.groq?.healthy ? 'success' : 'neutral'}>{providerHealth?.providers?.groq?.configured == null ? 'NOT REPORTED' : providerHealth.providers.groq.configured ? (providerHealth.providers.groq.healthy ? 'ONLINE' : 'ERROR') : 'Credentials required'}</Badge></div>
+                <div><small>Cerebras Status</small><Badge tone={providerHealth?.providers?.cerebras?.healthy ? 'success' : 'neutral'}>{providerHealth?.providers?.cerebras?.configured == null ? 'NOT REPORTED' : providerHealth.providers.cerebras.configured ? (providerHealth.providers.cerebras.healthy ? 'ONLINE' : 'ERROR') : 'Credentials required'}</Badge></div>
               </div>
             </section>
           </div>
@@ -974,12 +975,13 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                   onChange={(e) => {
                     const nextProv = e.target.value;
                     const firstModel = (modelsData?.models || []).find((m) => m.provider === nextProv)?.id
-                      || (nextProv === 'groq' ? 'openai/gpt-oss-20b' : 'qwen2.5:3b');
+                      || (nextProv === 'cerebras' ? 'qwen-3.8-27b' : nextProv === 'groq' ? 'openai/gpt-oss-20b' : 'qwen2.5:3b');
                     updateDraft({ ...draft, provider: nextProv, model_id: firstModel });
                   }}
                 >
                   <option value="ollama">Ollama (Local Runtime)</option>
                   <option value="groq">Groq Cloud API (Backend Env Secret)</option>
+                  <option value="cerebras">Cerebras Cloud API (Backend Env Secret)</option>
                 </select>
               </label>
 
@@ -1179,7 +1181,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
       {view === 'models' && (
         <div className="stack">
           <div className="grid-two">
-            {['ollama', 'groq'].map((prov) => {
+            {['ollama', 'groq', 'cerebras'].map((prov) => {
               const info = providerHealth?.providers?.[prov];
               const provModels = (modelsData?.models || []).filter((m) => m.provider === prov);
               return (

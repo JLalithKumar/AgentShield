@@ -146,6 +146,29 @@ variable "monthly_budget_limit_usd" {
   default     = "40"
 }
 
+variable "evaluation_full_job_timeout_seconds" {
+  description = "Server-side timeout in seconds for full 32-scenario live evaluations."
+  type        = number
+  default     = 1200
+
+  validation {
+    condition     = var.evaluation_full_job_timeout_seconds >= 60 && var.evaluation_full_job_timeout_seconds <= 1800
+    error_message = "evaluation_full_job_timeout_seconds must be between 60 and 1800 seconds."
+  }
+}
+
+variable "enable_cerebras" {
+  description = "Opt-in flag to provision AWS Secrets Manager secret and ECS injection for Cerebras Cloud API."
+  type        = bool
+  default     = false
+}
+
+variable "cerebras_model" {
+  description = "Default Cerebras model identifier when enable_cerebras is true."
+  type        = string
+  default     = "qwen-3.8-27b"
+}
+
 variable "budget_alert_emails" {
   description = "Operator email addresses receiving AWS Budgets alert notifications (alerts only, not automatic spending caps)."
   type        = list(string)

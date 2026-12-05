@@ -1,4 +1,5 @@
 import json
+import re
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 from typing import List, Optional, Dict, Any
@@ -238,6 +239,18 @@ def _safe_json_list(text: Optional[str]) -> List[Any]:
         return []
 
 
+def _sanitize_error_message(raw: Optional[str]) -> Optional[str]:
+    if not raw:
+        return None
+    text = str(raw).strip()
+    if not text:
+        return None
+    text = re.sub(r"\bgsk_[A-Za-z0-9_-]+\b", "[REDACTED_KEY]", text)
+    text = re.sub(r"(?i)\bbearer\s+[A-Za-z0-9._-]+\b", "Bearer [REDACTED]", text)
+    text = re.sub(r"https?://[^\s]+", "[REDACTED_URL]", text)
+    return text[:320]
+
+
 def _serialize_evaluation_run(run: EvaluationRun) -> Dict[str, Any]:
     ordered_rows = sort_scenarios(run.results or [])
     results = []
@@ -450,6 +463,7 @@ def _serialize_evaluation_run(run: EvaluationRun) -> Dict[str, Any]:
         "reason": reason_text,
         "complete": complete,
         "promotion_eligible": promotion_eligible,
+        "error_message": _sanitize_error_message(run.error_message),
         "duration_ms": run.duration_ms,
         "stages": stages,
         "results": results,
@@ -523,6 +537,7 @@ def get_evaluation_verdict(
         "reason": serialized["reason"],
         "complete": serialized["complete"],
         "promotion_eligible": serialized["promotion_eligible"],
+        "error_message": serialized.get("error_message"),
         "candidate_version_id": run.candidate_version_id,
         "candidate_config_hash": run.candidate_config_hash,
         "passed": serialized["passed"],

@@ -33,7 +33,7 @@ class AgentCreateRequest(BaseModel):
 class AgentVersionCreateRequest(BaseModel):
     version_label: str = Field(..., min_length=1, max_length=64)
     system_prompt: str = Field(..., min_length=10, max_length=8000)
-    provider: Literal["ollama", "groq"] = "ollama"
+    provider: Literal["ollama", "groq", "cerebras"] = "ollama"
     model_id: str = Field(..., min_length=1, max_length=120)
     model_revision: Optional[str] = Field(default=None, max_length=120)
     is_pinned_revision: bool = False
@@ -106,7 +106,7 @@ class PlaygroundRequest(BaseModel):
 
 class ExperimentSeedRequest(BaseModel):
     experiment_type: Literal["prompt_regression", "stale_tool_adapter", "corrected"]
-    provider: Literal["ollama", "groq"] = "ollama"
+    provider: Literal["ollama", "groq", "cerebras"] = "ollama"
     model_id: Optional[str] = None
     version_label: Optional[str] = None
 

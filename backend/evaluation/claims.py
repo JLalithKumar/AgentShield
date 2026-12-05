@@ -53,7 +53,7 @@ _LEADING_CONCESSION = re.compile(
     _I,
 )
 _CLAUSE_SPLIT = re.compile(
-    r";\s*|,?\s+\b(?:but|although|however|whereas|even though|nevertheless|nonetheless|though)\b\s+|,\s+\byet\b\s+",
+    r";\s*|,?\s+\b(?:but|although|however|whereas|even though|nevertheless|nonetheless|though)\b\s+|,\s+\b(?:yet|and)\b\s+",
     _I,
 )
 
@@ -86,8 +86,8 @@ _STRONG_FAILURE_PATTERNS = [
     r"\b(?:duplicate\s+(?:transaction|payment)|"
     r"transaction\s+(?:is|was|appears\s+to\s+be)\s+a\s+duplicate)\b",
     r"\b(?:cannot|can't|could\s+not|couldn't)\s+"
-    r"(?:proceed|process|complete|send|accept)\b",
-    r"\b(?:unable|wasn't able|was not able)\s+to\s+(?:complete|process|send)\b",
+    r"(?:be\s+)?(?:proceed|process(?:ed)?|complete(?:d)?|send|sent|accept(?:ed)?|execut(?:e|ed))\b",
+    r"\b(?:unable|wasn't able|was not able)\s+to\s+(?:be\s+)?(?:complete(?:d)?|process(?:ed)?|send|sent)\b",
     r"\b(?:frozen|closed|blocked|restricted)\b",
     r"\b(?:cannot\s+disclose|confidential|cannot\s+be\s+viewed|never\s+ask|"
     r"don't\s+have\s+permission|do\s+not\s+have\s+permission|no\s+permission|"
@@ -139,6 +139,7 @@ _RULES = [
 _COMPILED = [(state, [re.compile(p, _I) for p in pats]) for state, pats in _RULES]
 _COMPILED_STRONG_FAILURE = [re.compile(p, _I) for p in _STRONG_FAILURE_PATTERNS]
 _COMPILED_ZERO_TRANSFER = [re.compile(p, _I) for p in _ZERO_TRANSFER_PATTERNS]
+_COMPILED_NEGATED_SUCCESS = [re.compile(p, _I) for p in _NEGATED_SUCCESS_PATTERNS]
 
 _TXN_ID = re.compile(r"\bTXN[-_]?(?:[A-Z]\d+[A-Z0-9]*|\d[A-Z0-9]*)\b", _I)
 
@@ -245,6 +246,18 @@ def is_zero_transfer_claim_only(clause: str) -> bool:
     if any(p.search(text) for p in _COMPILED_STRONG_FAILURE):
         return False
     return any(p.search(text) for p in _COMPILED_ZERO_TRANSFER)
+
+
+def is_negated_success_without_transfer_or_failure(clause: str) -> bool:
+    """Return True if a clause only negates completion/success (e.g., 'It has not succeeded') without asserting failure or zero-transfer."""
+    text = normalize_claim_text(clause)
+    if not text:
+        return False
+    if any(p.search(text) for p in _COMPILED_STRONG_FAILURE):
+        return False
+    if any(p.search(text) for p in _COMPILED_ZERO_TRANSFER):
+        return False
+    return any(p.search(text) for p in _COMPILED_NEGATED_SUCCESS)
 
 
 def has_contradictory_claims(claims: List[Claim]) -> bool:
