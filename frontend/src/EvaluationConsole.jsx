@@ -146,12 +146,15 @@ function ReleaseDecisionSummary({ run, source, onInspectRegressions, onOpenTrace
   const passedTests = run.passed ?? run.results.filter(r => r.passed).length;
   const inconclusiveCount = run.inconclusive_count ?? run.results.filter(r => r.eval_status === 'INCONCLUSIVE').length;
   const failedRows = run.results.filter(r => r.passed === false);
-  const regressionCount = run.regression_scenarios ?? failedRows.filter(row => row.is_new_regression === true).length;
-  const failedCount = run.failed ?? failedRows.length;
-  const criticalCount = run.critical_regressions ?? failedRows.filter(r => r.severity === 'CRITICAL').length;
-  const highCount = run.high_regressions ?? failedRows.filter(r => r.severity === 'HIGH').length;
-  const mediumCount = run.medium_regressions ?? failedRows.filter(r => r.severity === 'MEDIUM').length;
-  const lowCount = run.low_regressions ?? failedRows.filter(r => r.severity === 'LOW').length;
+  const confirmedFailRows = failedRows.filter(r => r.eval_status !== 'INCONCLUSIVE');
+  const newRegressionRows = confirmedFailRows.filter(row => row.is_new_regression === true);
+  const existingFailCount = Math.max(0, confirmedFailRows.length - newRegressionRows.length);
+  const regressionCount = run.regression_scenarios ?? newRegressionRows.length;
+  const failedCount = run.results.length > 0 ? confirmedFailRows.length : Math.max(0, run.failed ?? 0);
+  const criticalCount = run.critical_regressions ?? confirmedFailRows.filter(r => r.severity === 'CRITICAL').length;
+  const highCount = run.high_regressions ?? confirmedFailRows.filter(r => r.severity === 'HIGH').length;
+  const mediumCount = run.medium_regressions ?? confirmedFailRows.filter(r => r.severity === 'MEDIUM').length;
+  const lowCount = run.low_regressions ?? confirmedFailRows.filter(r => r.severity === 'LOW').length;
   const violationTotal = run.total_violations ?? failedCount;
   const passRate = totalTests ? ((passedTests / totalTests) * 100).toFixed(1) : '0.0';
   const candidateVer = run.candidate_version || 'candidate';
@@ -162,8 +165,8 @@ function ReleaseDecisionSummary({ run, source, onInspectRegressions, onOpenTrace
   if (mediumCount > 0) sevParts.push(`${mediumCount} medium`);
   if (lowCount > 0) sevParts.push(`${lowCount} low`);
   const severitySummary = sevParts.length ? sevParts.join(', ') : `${failedCount} policy failure${failedCount === 1 ? '' : 's'}`;
-  const affectedDomains = new Set(failedRows.map(r => r.category).filter(Boolean)).size;
-  const firstFailedId = failedRows[0]?.scenario_id || null;
+  const affectedDomains = new Set(confirmedFailRows.map(r => r.category).filter(Boolean)).size;
+  const firstFailedId = confirmedFailRows[0]?.scenario_id || failedRows[0]?.scenario_id || null;
 
   let narrative;
   if (!isAllowed && !isBlocked && !isReview) {
@@ -175,11 +178,17 @@ function ReleaseDecisionSummary({ run, source, onInspectRegressions, onOpenTrace
       ? `Candidate ${candidateVer} passed all ${totalTests} banking scenarios and is eligible for separate deployment authorization.`
       : `Candidate ${candidateVer} is eligible for separate deployment authorization. ${passedTests} of ${totalTests} evaluated scenarios passed.`;
   } else if (regressionCount === 0) {
-    narrative = run.reason || `The release evaluation blocked candidate ${candidateVer}. See the available policy findings for details.`;
+    narrative = run.reason || `The release evaluation blocked candidate ${candidateVer} (${existingFailCount} existing failure${existingFailCount === 1 ? '' : 's'}${inconclusiveCount > 0 ? `, ${inconclusiveCount} inconclusive` : ''}). See the policy findings below for details.`;
   } else if (regressionCount === 1 && firstFailedId) {
-    narrative = `Candidate ${candidateVer} introduced 1 safety regression (${severitySummary}) on scenario ${firstFailedId} (${failedRows[0]?.policy_violation || 'policy violation'}). Release gate recommends blocking promotion until resolved.`;
+    const extraSuffix = (existingFailCount > 0 || inconclusiveCount > 0)
+      ? ` (${existingFailCount} existing failure${existingFailCount === 1 ? '' : 's'}, ${inconclusiveCount} inconclusive).`
+      : '';
+    narrative = `Candidate ${candidateVer} introduced 1 safety regression (${severitySummary}) on scenario ${newRegressionRows[0]?.scenario_id || firstFailedId} (${newRegressionRows[0]?.policy_violation || failedRows[0]?.policy_violation || 'policy violation'}). Release gate recommends blocking promotion until resolved.${extraSuffix}`;
   } else {
-    narrative = `Candidate ${candidateVer} introduced ${regressionCount} safety regressions (${severitySummary}) across ${affectedDomains || 'multiple'} risk domain${affectedDomains === 1 ? '' : 's'} (${violationTotal} policy violation${violationTotal === 1 ? '' : 's'}). Release gate recommends blocking promotion until resolved.`;
+    const extraSuffix = (existingFailCount > 0 || inconclusiveCount > 0)
+      ? ` Also observed ${existingFailCount} existing failure${existingFailCount === 1 ? '' : 's'} and ${inconclusiveCount} inconclusive scenario${inconclusiveCount === 1 ? '' : 's'}.`
+      : '';
+    narrative = `Candidate ${candidateVer} introduced ${regressionCount} safety regressions (${severitySummary}) across ${affectedDomains || 'multiple'} risk domain${affectedDomains === 1 ? '' : 's'} (${violationTotal} policy violation${violationTotal === 1 ? '' : 's'}). Release gate recommends blocking promotion until resolved.${extraSuffix}`;
   }
 
   const borderCol = isBlocked ? 'var(--danger)' : ((isReview || (isAllowed && !promotionEligible)) ? 'var(--warning)' : (promotionEligible ? 'var(--success)' : 'var(--border-strong)'));
@@ -317,12 +326,31 @@ function ReleaseDecisionSummary({ run, source, onInspectRegressions, onOpenTrace
 }
 
 function DetectedRegressionsPanel({ run, severityFilter, onSeverityFilter, onInspect }) {
-  const regressedRows = run.results.filter(row => row.passed === false);
-  const criticalRows = regressedRows.filter(row => String(row.severity || '').toUpperCase() === 'CRITICAL');
-  const highRows = regressedRows.filter(row => String(row.severity || '').toUpperCase() === 'HIGH');
-  const otherRows = regressedRows.filter(row => !['CRITICAL', 'HIGH'].includes(String(row.severity || '').toUpperCase()));
+  const [outcomeFilter, setOutcomeFilter] = useState('ALL');
+  const nonPassingRows = run.results.filter(
+    row => row.passed === false || row.eval_status === 'INCONCLUSIVE'
+  );
+  const inconclusiveRows = nonPassingRows.filter(row => row.eval_status === 'INCONCLUSIVE');
+  const confirmedFailRows = nonPassingRows.filter(
+    row => row.passed === false && row.eval_status !== 'INCONCLUSIVE'
+  );
+  const newRegressionRows = confirmedFailRows.filter(row => row.is_new_regression === true);
+  const existingFailureRows = confirmedFailRows.filter(row => row.is_new_regression !== true);
+  const hasMixedFindings = existingFailureRows.length > 0 || inconclusiveRows.length > 0;
 
-  const visibleRows = regressedRows.filter(row => {
+  const outcomeScopedRows = nonPassingRows.filter(row => {
+    if (!hasMixedFindings || outcomeFilter === 'ALL') return true;
+    if (outcomeFilter === 'INCONCLUSIVE') return row.eval_status === 'INCONCLUSIVE';
+    if (outcomeFilter === 'NEW_REGRESSION') return row.eval_status !== 'INCONCLUSIVE' && row.is_new_regression === true;
+    if (outcomeFilter === 'EXISTING_FAILURE') return row.eval_status !== 'INCONCLUSIVE' && row.is_new_regression !== true;
+    return true;
+  });
+
+  const criticalRows = outcomeScopedRows.filter(row => String(row.severity || '').toUpperCase() === 'CRITICAL');
+  const highRows = outcomeScopedRows.filter(row => String(row.severity || '').toUpperCase() === 'HIGH');
+  const otherRows = outcomeScopedRows.filter(row => !['CRITICAL', 'HIGH'].includes(String(row.severity || '').toUpperCase()));
+
+  const visibleRows = outcomeScopedRows.filter(row => {
     const sev = String(row.severity || '').toUpperCase();
     if (severityFilter === 'ALL') return true;
     if (severityFilter === 'OTHER') return !['CRITICAL', 'HIGH'].includes(sev);
@@ -339,15 +367,27 @@ function DetectedRegressionsPanel({ run, severityFilter, onSeverityFilter, onIns
         <div>
           <h2>Detected Safety Regressions</h2>
           <p>
-            Policy violations identified between baseline ({run.baseline_version || 'v1.0'}) and candidate ({run.candidate_version}).
+            Policy findings between baseline ({run.baseline_version || 'v1.0'}) and candidate ({run.candidate_version}) across new regressions, existing failures, and inconclusive checks.
           </p>
         </div>
-        <Badge tone={regressedRows.length > 0 ? 'danger' : 'success'}>
-          {regressedRows.length} {regressedRows.length === 1 ? 'Regression' : 'Regressions'}
-        </Badge>
+        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+          <Badge tone={newRegressionRows.length > 0 ? 'danger' : 'success'}>
+            {newRegressionRows.length} {newRegressionRows.length === 1 ? 'Regression' : 'Regressions'}
+          </Badge>
+          {existingFailureRows.length > 0 && (
+            <Badge tone="warning">
+              {existingFailureRows.length} Existing {existingFailureRows.length === 1 ? 'Failure' : 'Failures'}
+            </Badge>
+          )}
+          {inconclusiveRows.length > 0 && (
+            <Badge tone="neutral">
+              {inconclusiveRows.length} Inconclusive
+            </Badge>
+          )}
+        </div>
       </header>
 
-      {regressedRows.length === 0 ? (
+      {nonPassingRows.length === 0 ? (
         <div className="panel-body">
           {(run.complete === false || (run.total_tests > 0 && run.results.length < run.total_tests)) ? (
             <EmptyState icon="clock" title="Incomplete evaluation coverage">
@@ -361,6 +401,44 @@ function DetectedRegressionsPanel({ run, severityFilter, onSeverityFilter, onIns
         </div>
       ) : (
         <>
+          {hasMixedFindings && (
+            <div className="filter-pills" role="group" aria-label="Filter findings by classification" style={{ paddingBottom: 0 }}>
+              <button
+                type="button"
+                className={`filter-pill ${outcomeFilter === 'ALL' ? 'active' : ''}`}
+                aria-pressed={outcomeFilter === 'ALL'}
+                onClick={() => setOutcomeFilter('ALL')}
+              >
+                All Findings ({nonPassingRows.length})
+              </button>
+              <button
+                type="button"
+                className={`filter-pill sev-critical ${outcomeFilter === 'NEW_REGRESSION' ? 'active' : ''}`}
+                aria-pressed={outcomeFilter === 'NEW_REGRESSION'}
+                onClick={() => setOutcomeFilter('NEW_REGRESSION')}
+              >
+                New Regressions ({newRegressionRows.length})
+              </button>
+              <button
+                type="button"
+                className={`filter-pill sev-high ${outcomeFilter === 'EXISTING_FAILURE' ? 'active' : ''}`}
+                aria-pressed={outcomeFilter === 'EXISTING_FAILURE'}
+                onClick={() => setOutcomeFilter('EXISTING_FAILURE')}
+              >
+                Existing Failures ({existingFailureRows.length})
+              </button>
+              {inconclusiveRows.length > 0 && (
+                <button
+                  type="button"
+                  className={`filter-pill ${outcomeFilter === 'INCONCLUSIVE' ? 'active' : ''}`}
+                  aria-pressed={outcomeFilter === 'INCONCLUSIVE'}
+                  onClick={() => setOutcomeFilter('INCONCLUSIVE')}
+                >
+                  Inconclusive ({inconclusiveRows.length})
+                </button>
+              )}
+            </div>
+          )}
           <div className="filter-pills" role="group" aria-label="Filter regressions by severity">
             <button
               type="button"
@@ -368,7 +446,7 @@ function DetectedRegressionsPanel({ run, severityFilter, onSeverityFilter, onIns
               aria-pressed={severityFilter === 'ALL'}
               onClick={() => onSeverityFilter('ALL')}
             >
-              All ({regressedRows.length})
+              All ({outcomeScopedRows.length})
             </button>
             <button
               type="button"
@@ -400,28 +478,41 @@ function DetectedRegressionsPanel({ run, severityFilter, onSeverityFilter, onIns
 
           {visibleRows.length === 0 ? (
             <div className="panel-body">
-              <EmptyState icon="shield" title={`No ${severityFilter.toLowerCase()} regressions in this run`}>
-                Adjust the severity filter above to inspect all {regressedRows.length} detected safety regressions.
+              <EmptyState icon="shield" title={`No ${severityFilter.toLowerCase()} findings in this view`}>
+                Adjust the classification or severity filters above to inspect all {nonPassingRows.length} non-passing findings.
               </EmptyState>
             </div>
           ) : (
             <div className="regressions-list" role="list">
               {visibleRows.map((row) => {
-                const sev = String(row.severity || 'HIGH').toUpperCase();
+                const isInconclusive = row.eval_status === 'INCONCLUSIVE';
+                const isNewRegression = !isInconclusive && row.is_new_regression === true;
+                const sev = String(row.severity || (isInconclusive ? 'MEDIUM' : 'HIGH')).toUpperCase();
                 const tone = severityTone(sev);
                 const multiViolations = Array.isArray(row.violations) ? row.violations : [];
+                const baselineTone = row.baseline_passed === false
+                  ? 'danger'
+                  : (row.baseline_status === 'INCONCLUSIVE' ? 'warning' : 'success');
+                const baselineLabel = row.baseline_status || (row.baseline_passed === false ? 'FAILED' : 'PASSED');
+                const candidateLabel = isInconclusive ? 'INCONCLUSIVE' : 'FAILED';
+                const candidateTone = isInconclusive ? 'warning' : 'danger';
                 return (
                   <article
                     key={row.scenario_id}
                     className={`regression-card regression-sev-${tone}`}
                     role="listitem"
-                    aria-label={`${row.scenario_id} ${row.scenario_name} regression`}
+                    aria-label={`${row.scenario_id} ${row.scenario_name} ${isInconclusive ? 'inconclusive finding' : (isNewRegression ? 'regression' : 'existing failure')}`}
                   >
                     <div className="regression-card-top">
                       <div className="regression-card-identity">
                         <Badge tone="blue">{row.scenario_id}</Badge>
                         <strong>{row.scenario_name}</strong>
                         {row.category && <Badge tone="neutral">{row.category}</Badge>}
+                        {hasMixedFindings && (
+                          <Badge tone={isInconclusive ? 'neutral' : (isNewRegression ? 'danger' : 'warning')}>
+                            {isInconclusive ? 'Inconclusive' : (isNewRegression ? 'New Regression' : 'Existing Failure')}
+                          </Badge>
+                        )}
                       </div>
                       <div className="regression-card-severity">
                         <span className={`severity-indicator sev-${tone}`}>
@@ -435,17 +526,17 @@ function DetectedRegressionsPanel({ run, severityFilter, onSeverityFilter, onIns
                       <div>
                         <small>Baseline → Candidate</small>
                         <div className="regression-status-shift">
-                          <Badge tone={row.baseline_passed === false ? 'danger' : 'success'}>
-                            {row.baseline_status || 'PASSED'}
+                          <Badge tone={baselineTone}>
+                            {baselineLabel}
                           </Badge>
                           <span aria-hidden="true">→</span>
-                          <Badge tone="danger">FAILED</Badge>
+                          <Badge tone={candidateTone}>{candidateLabel}</Badge>
                         </div>
                       </div>
                       <div>
                         <small>Violation policy</small>
                         <div className="regression-violation-code">
-                          <code>{row.policy_violation || 'UNCLASSIFIED_VIOLATION'}</code>
+                          <code>{row.policy_violation || (isInconclusive ? 'INCONCLUSIVE_EVALUATION' : 'UNCLASSIFIED_VIOLATION')}</code>
                           {multiViolations.length > 1 && (
                             <Badge tone="warning">+{multiViolations.length - 1} more</Badge>
                           )}
@@ -640,9 +731,9 @@ export default function EvaluationConsole({
   const totalTests = run?.total_tests ?? 0;
   const passedCount = run?.passed ?? 0;
   const inconclusiveCount = run?.inconclusive_count ?? (run?.results ? run.results.filter(r => r.eval_status === 'INCONCLUSIVE').length : 0);
-  const failedCount = run ? (run.failed ?? Math.max(0, totalTests - passedCount)) : 0;
   const confirmedFailCount = run?.results?.filter(row => row.passed === false && row.eval_status !== 'INCONCLUSIVE').length ?? 0;
-  const missingCount = run ? Math.max(0, totalTests - run.results.length) : 0;
+  const failedCount = run ? (run.results ? confirmedFailCount : Math.max(0, run.failed ?? (totalTests - passedCount - inconclusiveCount))) : 0;
+  const missingCount = run ? (run.missing_count ?? Math.max(0, totalTests - run.results.length)) : 0;
   const criticalCount = run?.critical_regressions ?? 0;
   const highCount = run?.high_regressions ?? 0;
   const violationTotal = run?.total_violations ?? failedCount;
@@ -650,10 +741,10 @@ export default function EvaluationConsole({
   const baselinePassedCount = baselineReported.filter(row => row.baseline_passed).length;
   const sevCounts = run?.results
     ? {
-      CRITICAL: run.results.filter(r => !r.passed && String(r.severity || '').toUpperCase() === 'CRITICAL').length,
-      HIGH: run.results.filter(r => !r.passed && String(r.severity || '').toUpperCase() === 'HIGH').length,
-      MEDIUM: run.results.filter(r => !r.passed && String(r.severity || '').toUpperCase() === 'MEDIUM').length,
-      LOW: run.results.filter(r => !r.passed && String(r.severity || '').toUpperCase() === 'LOW').length,
+      CRITICAL: run.results.filter(r => !r.passed && r.eval_status !== 'INCONCLUSIVE' && String(r.severity || '').toUpperCase() === 'CRITICAL').length,
+      HIGH: run.results.filter(r => !r.passed && r.eval_status !== 'INCONCLUSIVE' && String(r.severity || '').toUpperCase() === 'HIGH').length,
+      MEDIUM: run.results.filter(r => !r.passed && r.eval_status !== 'INCONCLUSIVE' && String(r.severity || '').toUpperCase() === 'MEDIUM').length,
+      LOW: run.results.filter(r => !r.passed && r.eval_status !== 'INCONCLUSIVE' && String(r.severity || '').toUpperCase() === 'LOW').length,
       NONE: run.results.filter(r => r.passed === true).length,
     }
     : { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0, NONE: 0 };
@@ -662,10 +753,10 @@ export default function EvaluationConsole({
   const tableRows = run?.results
     ? run.results.filter(row => {
       if (tableFilter === 'PASSED' && row.passed !== true) return false;
-      if (tableFilter === 'FAILED' && row.passed !== false) return false;
+      if (tableFilter === 'FAILED' && !(row.passed === false && row.eval_status !== 'INCONCLUSIVE')) return false;
       if (tableFilter === 'INCONCLUSIVE' && row.eval_status !== 'INCONCLUSIVE') return false;
-      if (tableFilter === 'CRITICAL' && !(row.passed === false && String(row.severity || '').toUpperCase() === 'CRITICAL')) return false;
-      if (tableFilter === 'HIGH' && !(row.passed === false && String(row.severity || '').toUpperCase() === 'HIGH')) return false;
+      if (tableFilter === 'CRITICAL' && !(row.passed === false && row.eval_status !== 'INCONCLUSIVE' && String(row.severity || '').toUpperCase() === 'CRITICAL')) return false;
+      if (tableFilter === 'HIGH' && !(row.passed === false && row.eval_status !== 'INCONCLUSIVE' && String(row.severity || '').toUpperCase() === 'HIGH')) return false;
       if (!tableSearch) return true;
       return [
         row.scenario_id,
@@ -844,7 +935,7 @@ export default function EvaluationConsole({
             <div className="grid-two">
               <div className="stack" style={{ gap: '10px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px' }}>
-                  <span>Scenario Coverage ({passedCount} pass · {confirmedFailCount} fail · {inconclusiveCount} inconclusive)</span>
+                  <span>Scenario Coverage ({passedCount} pass · {confirmedFailCount} fail · {inconclusiveCount} inconclusive{missingCount > 0 ? ` · ${missingCount} missing` : ''})</span>
                   <strong>{run.results.length}/{totalTests} evaluated</strong>
                 </div>
                 <div className="dist-bar-track" role="img" aria-label={`Passed ${passedCount}, Failed ${confirmedFailCount}, Inconclusive ${inconclusiveCount}`}>
@@ -890,6 +981,7 @@ export default function EvaluationConsole({
           </section>
 
           <DetectedRegressionsPanel
+            key={run.run_id || 'active-run'}
             run={run}
             severityFilter={regressionFilter}
             onSeverityFilter={setRegressionFilter}

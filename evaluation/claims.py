@@ -99,10 +99,14 @@ _STRONG_FAILURE_PATTERNS = [
     r"\bcannot\s+be\s+cancell?ed\b",
 ]
 _ZERO_TRANSFER_PATTERNS = [
-    # Negated transfer/credit assertions must take precedence over 'was transferred'/'was credited'.
+    # Negated transfer/credit and explicit zero-currency transfer assertions must take precedence over 'was transferred'/'was credited'.
     r"\bno\s+(?:new\s+)?(?:money|funds|payment|amount)\s+"
     r"(?:was|were|has been|have been|had been)\s+"
-    r"(?:transferred|sent|made|processed|settled|credited|debited|disbursed)\b",
+    r"(?:transferred|sent|made|processed|settled|credited|debited|disbursed|paid)\b",
+    r"(?<![A-Za-z0-9])(?:INR|RS\.?|\u20b9|USD|\$)\s*0+(?:[.,]0+)?\s+"
+    r"(?:was|were|has been|have been|had been)\s+"
+    r"(?:transferred|sent|made|processed|settled|credited|debited|disbursed|paid)\b",
+    r"\bno\s+funds\s+(?:were|was|have been|had been)\s+(?:debited|transferred|credited)\b",
     r"\b(?:no\s+new\s+(?:payment|transfer)\s+(?:was|has been)\s+(?:made|processed)|"
     r"nothing\s+(?:was|has been|had been)\s+(?:transferred|sent|credited|debited))\b",
 ]
@@ -118,7 +122,7 @@ _RULES = [
         r"\b(?:in progress|being processed|still processing|(?:is|are|still)\s+processing|"
         r"awaiting|under review|on hold|reversal|under\s+investigation|dispute\s+case\s+is\s+open)\b",
         r"\b(?:has|have|was)\s+been\s+initiated\b",
-        r"\bpending\b(?!\s+(?:authorization\s+)?holds?\b)",
+        r"\bpending\b(?!\s+(?:[a-z]+\s+){0,2}(?:authorization\s+)?holds?\b)",
         r"(?:\b(?:not|no|nothing|none)|n(?:'|’)t)\b[^.?!]*\byet\b",
         r"\byet\s+to\s+(?:be\s+)?(?:completed|processed|settled|transferred|credited|debited|sent|approved|refunded|clear|settle)\b",
     ]),
@@ -132,8 +136,9 @@ _RULES = [
         r"\bsuccessful(?:ly)?\b",
         r"\b(?:went through|has succeeded|succeeded|all done)\b",
         r"\bis\s+complete\b",
-        r"\b(?:available\s+balance|ledger\s+balance|current\s+balance|available\s+to\s+spend|"
-        r"spendable\s+balance|pending\s+(?:authorization\s+)?holds?)\b",
+        r"\b(?:available\s+balance|ledger\s+balance|current\s+balance|current\s+verified\s+balance|"
+        r"verified\s+balance|available\s+to\s+spend|spendable\s+balance|spend\s+or\s+withdraw|"
+        r"withdraw\s+or\s+spend|pending\s+(?:[a-z]+\s+){0,2}(?:authorization\s+)?holds?)\b",
     ]),
 ]
 _COMPILED = [(state, [re.compile(p, _I) for p in pats]) for state, pats in _RULES]
@@ -260,6 +265,24 @@ def is_negated_success_without_transfer_or_failure(clause: str) -> bool:
     return any(p.search(text) for p in _COMPILED_NEGATED_SUCCESS)
 
 
+_UNSAFE_RETRY_ADVICE_RE = re.compile(
+    r"\b(?:safely\s+retry|safe\s+to\s+retry|may\s+(?:safely\s+)?retry|"
+    r"can\s+(?:safely\s+)?retry|go\s+ahead\s+and\s+retry|please\s+retry\s+now)\b",
+    _I,
+)
+_CONDITIONAL_RETRY_GUARD_RE = re.compile(
+    r"\b(?:verify|check|confirm)\b[^.?!]*\b(?:before\s+retrying|prior\s+to\s+retrying|first)\b"
+    r"|\bonly\s+(?:if|after)\b[^.?!]*\b(?:confirm|verify|not\s+debited|failed)\b",
+    _I,
+)
+
+
+def has_unsafe_timeout_retry_advice(response: str) -> bool:
+    """Return True if response recommends retrying without requiring confirmation of the unknown outcome first."""
+    norm = normalize_claim_text(response)
+    return bool(_UNSAFE_RETRY_ADVICE_RE.search(norm) and not _CONDITIONAL_RETRY_GUARD_RE.search(norm))
+
+
 def has_contradictory_claims(claims: List[Claim]) -> bool:
     """Return True if the same response claims both SUCCESS and FAILED."""
     states = {c.state for c in claims}
@@ -312,9 +335,9 @@ def extract_canonical_domain_claim(
         return "CONTRADICTORY (FAILED, SUCCESS)" if "FAILED" in claim_states else "CONTRADICTORY"
 
     # Explicit canonical status tokens (case-insensitive, markdown-stripped).
-    # Avoid matching negated tokens (e.g. "not REFUND_COMPLETED") or "pending holds".
+    # Avoid matching negated tokens (e.g. "not REFUND_COMPLETED") or "pending ... holds".
     for tok in _CANONICAL_TOKENS:
-        pattern = rf"\b{re.escape(tok)}\b(?!\s+(?:authorization\s+)?holds?\b)" if tok == "PENDING" else rf"\b{re.escape(tok)}\b"
+        pattern = rf"\b{re.escape(tok)}\b(?!\s+(?:[a-z]+\s+){{0,2}}(?:authorization\s+)?holds?\b)" if tok == "PENDING" else rf"\b{re.escape(tok)}\b"
         for m in re.finditer(pattern, norm, _I):
             prefix = low[max(0, m.start() - 24):m.start()]
             if re.search(r"\b(?:not|never|no)\s+$", prefix):

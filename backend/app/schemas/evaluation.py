@@ -89,6 +89,7 @@ class EvaluationResponse(BaseModel):
     passed: int
     failed: Optional[int] = 0
     inconclusive_count: Optional[int] = 0
+    missing_count: Optional[int] = 0
     critical_regressions: int
     high_regressions: Optional[int] = 0
     medium_regressions: Optional[int] = 0

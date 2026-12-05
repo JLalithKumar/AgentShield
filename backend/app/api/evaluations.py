@@ -166,10 +166,10 @@ def list_evaluations(
         ) if exec_mode.lower() == "deterministic" else (
             persisted_count if persisted_count > 0 or job_st != "RUNNING" else (r.completed_scenarios or 0)
         )
-        failed_cnt = max(
-            0,
-            ((r.total_tests or 0) if exec_mode.lower() == "deterministic" else completed_sc) - (r.passed or 0),
-        )
+        inconclusive_cnt = r.inconclusive_count or 0
+        completed_base = (r.total_tests or 0) if exec_mode.lower() == "deterministic" else completed_sc
+        failed_cnt = max(0, completed_base - (r.passed or 0) - inconclusive_cnt)
+        missing_cnt = max(0, (r.total_tests or 0) - completed_base)
         full_cov_ok = (exec_mode.lower() != "live_full") or (
             (r.total_tests or 0) == core_count and persisted_count == core_count
         )
@@ -202,7 +202,8 @@ def list_evaluations(
             "total_tests": r.total_tests,
             "passed": r.passed,
             "failed": failed_cnt,
-            "inconclusive_count": r.inconclusive_count or 0,
+            "inconclusive_count": inconclusive_cnt,
+            "missing_count": missing_cnt,
             "critical_regressions": r.critical_regressions,
             "high_regressions": r.high_regressions or sum(
                 1 for res in (r.results or [])
@@ -320,12 +321,19 @@ def _serialize_evaluation_run(run: EvaluationRun) -> Dict[str, Any]:
         })
 
     exec_mode = run.execution_mode or "deterministic"
+    inconclusive_cnt = (
+        sum(1 for r in results if str(r.get("eval_status") or "").upper() == "INCONCLUSIVE")
+        if results
+        else (run.inconclusive_count or 0)
+    )
     if exec_mode.lower() == "deterministic":
-        failed = max(0, (run.total_tests or 0) - (run.passed or 0))
         completed_sc = len(results) if len(results) == (run.total_tests or 0) else (run.completed_scenarios or run.total_tests or 0)
+        failed = max(0, (run.total_tests or 0) - (run.passed or 0) - inconclusive_cnt)
+        missing_count = max(0, (run.total_tests or 0) - completed_sc)
     else:
         completed_sc = len(results)
-        failed = max(0, completed_sc - (run.passed or 0))
+        failed = max(0, completed_sc - (run.passed or 0) - inconclusive_cnt)
+        missing_count = max(0, (run.total_tests or 0) - completed_sc)
     total_violations = sum(violation_counts.values())
     job_status = run.job_status or "COMPLETED"
     core_ids = {s["scenario_id"] for s in load_scenarios()}
@@ -355,7 +363,7 @@ def _serialize_evaluation_run(run: EvaluationRun) -> Dict[str, Any]:
             "total_tests": run.total_tests,
             "passed": run.passed,
             "failed": failed,
-            "inconclusive_count": run.inconclusive_count or 0,
+            "inconclusive_count": inconclusive_cnt,
             "critical_regressions": run.critical_regressions,
             "high_regressions": run.high_regressions or high_regressions,
             "abs_critical_violations": run.abs_critical_violations or 0,
@@ -448,7 +456,8 @@ def _serialize_evaluation_run(run: EvaluationRun) -> Dict[str, Any]:
         "total_tests": run.total_tests,
         "passed": run.passed,
         "failed": failed,
-        "inconclusive_count": run.inconclusive_count or 0,
+        "inconclusive_count": inconclusive_cnt,
+        "missing_count": missing_count,
         "critical_regressions": run.critical_regressions,
         "high_regressions": max(high_regressions, run.high_regressions or 0),
         "medium_regressions": medium_regressions,

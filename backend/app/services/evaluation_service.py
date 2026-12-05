@@ -923,7 +923,7 @@ def _execute_live_job_worker(
     completed_count = len(compared)
     passed_count = sum(1 for r in compared if r.get("eval_status") == "PASSED" and r.get("passed") is True)
     inconclusive_count = sum(1 for r in compared if r.get("eval_status") == "INCONCLUSIVE")
-    failed_count = max(0, completed_count - passed_count)
+    failed_count = max(0, completed_count - passed_count - inconclusive_count)
 
     regressed = [
         r for r in compared
