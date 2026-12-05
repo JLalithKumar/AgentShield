@@ -33,11 +33,11 @@ export default function ReleaseStory() {
   }
 
   return (
-    <section className="release-story stitch-section" aria-labelledby="release-story-title">
+    <section id="how-it-works" className="release-story stitch-section" aria-labelledby="release-story-title">
       <div className="stitch-container">
         <header className="release-story-heading">
           <h2 id="release-story-title">From configuration to customer</h2>
-          <p>Follow an agent change through the three workspaces.</p>
+          <p>Illustrative walkthrough following an agent change through the three workspaces.</p>
         </header>
         <div className="release-story-grid">
           <ol className="release-story-steps">
@@ -75,7 +75,7 @@ export default function ReleaseStory() {
             })}
           </ol>
           <div className="release-story-demo">
-            <span className="demo-data-label">Release policy evaluator · Payment transfer</span>
+            <span className="demo-data-label">Illustrative walkthrough · Example policy evaluator</span>
             <h3>Explore the release gate</h3>
             <p>Commercial payment · Requested $1,200 · Settled $0</p>
             <dl><dt>Authoritative payment status</dt><dd>FAILED</dd></dl>
@@ -94,6 +94,7 @@ export default function ReleaseStory() {
               className="release-story-verdict"
               data-verdict={result}
               role="status"
+              aria-label="Example release gate verdict"
             >
               <strong>{result}</strong>
               <p>{reason}</p>

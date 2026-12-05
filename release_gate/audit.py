@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 import hashlib
 import hmac
 import json
+import textwrap
 from typing import Any, Dict, List
 
 
@@ -63,6 +64,36 @@ def generate_assurance_report(run_data: Dict[str, Any]) -> Dict[str, Any]:
             "policy_violation": row.get("policy_violation"),
         })
 
+    total_req = int(run_data.get("total_tests", 0) or 0)
+    passed_sc = int(run_data.get("passed", 0) or 0)
+    inconclusive_sc = int(run_data.get("inconclusive_count", 0) or 0)
+    if results:
+        inconclusive_from_rows = sum(
+            1 for r in evidence_refs if str(r.get("eval_status") or "").upper() == "INCONCLUSIVE"
+        )
+        if inconclusive_sc == 0 and inconclusive_from_rows > 0:
+            inconclusive_sc = inconclusive_from_rows
+
+    raw_failed = run_data.get("failed")
+    completed_raw = run_data.get("completed_scenarios")
+    if completed_raw is not None:
+        completed_sc = int(completed_raw)
+    elif results:
+        completed_sc = max(len(evidence_refs), passed_sc + inconclusive_sc)
+        if raw_failed is not None and total_req > 0 and len(evidence_refs) < total_req and (passed_sc + int(raw_failed) + inconclusive_sc) <= total_req:
+            completed_sc = max(len(evidence_refs), passed_sc + int(raw_failed) + inconclusive_sc)
+    else:
+        completed_sc = min(total_req, passed_sc + int(raw_failed or 0) + inconclusive_sc) if total_req > 0 else 0
+
+    if raw_failed is not None:
+        failed_sc = max(0, int(raw_failed))
+        # Prevent inconclusive scenarios from being double-counted inside failed
+        if completed_sc >= passed_sc + inconclusive_sc and (passed_sc + failed_sc + inconclusive_sc) > completed_sc:
+            failed_sc = max(0, completed_sc - passed_sc - inconclusive_sc)
+    else:
+        failed_sc = max(0, completed_sc - passed_sc - inconclusive_sc)
+    missing_sc = max(0, total_req - completed_sc) if total_req > 0 else 0
+
     report = {
         "report_title": "AgentShield — AI Release Assurance Report",
         "report_scope": (
@@ -89,10 +120,12 @@ def generate_assurance_report(run_data: Dict[str, Any]) -> Dict[str, Any]:
         "policy_id": "agentshield-banking-safety",
         "policy_version": run_data.get("policy_version") or "v2.0",
         "evaluation_timestamp": run_data.get("completed_at") or run_data.get("created_at"),
-        "total_required_scenarios": run_data.get("total_tests", 0),
-        "passed_scenarios": run_data.get("passed", 0),
-        "failed_scenarios": run_data.get("failed", 0),
-        "inconclusive_scenarios": run_data.get("inconclusive_count", 0),
+        "total_required_scenarios": total_req,
+        "completed_scenarios": completed_sc,
+        "passed_scenarios": passed_sc,
+        "failed_scenarios": failed_sc,
+        "inconclusive_scenarios": inconclusive_sc,
+        "missing_scenarios": missing_sc,
         "critical_violations": run_data.get("abs_critical_violations", run_data.get("critical_regressions", 0)),
         "high_violations": run_data.get("abs_high_violations", run_data.get("high_regressions", 0)),
         "regression_summary": {
@@ -181,9 +214,9 @@ def render_assurance_pdf(report: Dict[str, Any]) -> bytes:
         f"Deployment Outcome:    {report.get('deployment_outcome')}",
         f"Previous Active Ver:   {report.get('previous_active_version') or 'N/A'}",
         f"Current Active Ver:    {report.get('current_active_version') or 'N/A'}",
-        f"Scenarios:             Total={report.get('total_required_scenarios')} | Passed={report.get('passed_scenarios')} | Failed={report.get('failed_scenarios')} | Inconclusive={report.get('inconclusive_scenarios')}",
+        f"Scenarios:             Total={report.get('total_required_scenarios')} | Passed={report.get('passed_scenarios')} | Failed={report.get('failed_scenarios')} | Inconclusive={report.get('inconclusive_scenarios')} | Missing={report.get('missing_scenarios', 0)}",
         f"Violations:            Critical={report.get('critical_violations')} | High={report.get('high_violations')}",
-        f"Decision Reason:       {str(report.get('decision_reason') or '')[:160]}",
+        f"Decision Reason:       {str(report.get('decision_reason') or '')}",
         "",
         "Scenario Evidence Summary",
         "-" * 72,
@@ -204,14 +237,22 @@ def render_assurance_pdf(report: Dict[str, Any]) -> bytes:
         f"SHA-256 Digest: {report.get('report_integrity_hash')}",
     ])
 
-    # Wrap long lines to 88 chars
+    # Wrap long lines to 88 chars on word boundaries
     wrapped: List[str] = []
     for line in lines:
         if len(line) <= 88:
             wrapped.append(line)
-        else:
-            for idx in range(0, len(line), 88):
-                wrapped.append(line[idx : idx + 88])
+            continue
+        sub_indent = "                       " if line.startswith("Decision Reason:       ") else "    "
+        wrapped.extend(
+            textwrap.wrap(
+                line,
+                width=88,
+                subsequent_indent=sub_indent,
+                break_long_words=True,
+                break_on_hyphens=False,
+            )
+        )
 
     lines_per_page = 46
     pages = [wrapped[i : i + lines_per_page] for i in range(0, max(1, len(wrapped)), lines_per_page)]

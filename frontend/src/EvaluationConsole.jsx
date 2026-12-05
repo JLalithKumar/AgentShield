@@ -1,12 +1,11 @@
 import { enrichLiveRun, isMultiAgent } from './multiAgentRuntime';
 import { useEffect, useRef, useState } from 'react';
 import Icon from './Icon';
-import { Badge, EmptyState, Metric, RunInfo, ScenarioTable } from './DashboardUI';
+import { Badge, EmptyState, RunInfo, ScenarioTable } from './DashboardUI';
 import EvidencePanel from './EvidencePanel';
-import ReleaseCheckpoint from './ReleaseCheckpoint';
 import { API_ENDPOINTS, apiRequest } from './api';
-import { normalizeResponse, releaseLabel, severityTone, statusClass } from './runDisplay';
-import { CANDIDATE_VERSION_INFO, SCENARIOS } from './demoResults';
+import { isSampleRun, normalizeResponse, releaseLabel, severityTone, statusClass } from './runDisplay';
+import { SCENARIOS } from './scenarioCatalog';
 
 const categoryCount = new Set(SCENARIOS.map(s => s.category).filter(Boolean)).size;
 
@@ -98,22 +97,64 @@ function FiveStageStepper({ run, loading }) {
   );
 }
 
-function ReleaseDecisionSummary({ run, onInspectRegressions, onOpenTrace }) {
+function ReleaseDecisionSummary({ run, source, onInspectRegressions, onOpenTrace }) {
+  const [exportBusy, setExportBusy] = useState('');
+  const [exportError, setExportError] = useState('');
   if (!run) return null;
+
+  async function handleAuditExport(format) {
+    if (!run?.run_id || exportBusy) return;
+    setExportBusy(format);
+    setExportError('');
+    const url = format === 'pdf' ? API_ENDPOINTS.auditPdf(run.run_id) : API_ENDPOINTS.auditJson(run.run_id);
+    try {
+      const resp = await fetch(url, { method: 'GET', credentials: 'include' });
+      if (!resp.ok) {
+        let detail = `Export failed (HTTP ${resp.status}).`;
+        try {
+          const body = await resp.json();
+          if (body?.detail) detail = String(body.detail);
+        } catch {
+          // non-JSON error body
+        }
+        throw new Error(detail);
+      }
+      const blob = await resp.blob();
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = objUrl;
+      a.download = `agentshield-assurance-${run.run_id}.${format}`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(objUrl);
+    } catch (err) {
+      setExportError(err?.message || 'Unable to export assurance report.');
+    } finally {
+      setExportBusy('');
+    }
+  }
   const decision = releaseLabel(run);
   const isBlocked = decision === 'BLOCKED';
   const isReview = decision === 'REVIEW';
   const isAllowed = decision === 'ALLOWED';
   const totalTests = run.total_tests || run.results.length || 0;
+  const resultsCount = Array.isArray(run.results) ? run.results.length : 0;
+  const completedCount = run.completed_scenarios ?? resultsCount;
+  const isComplete = run.complete !== false && run.job_status !== 'FAILED' && run.job_status !== 'CANCELLED' && (totalTests === 0 || (resultsCount === totalTests && completedCount === totalTests));
+  const promotionEligible = isAllowed && isComplete && run.promotion_eligible !== false;
   const passedTests = run.passed ?? run.results.filter(r => r.passed).length;
   const inconclusiveCount = run.inconclusive_count ?? run.results.filter(r => r.eval_status === 'INCONCLUSIVE').length;
   const failedRows = run.results.filter(r => r.passed === false);
-  const regressionCount = run.regression_scenarios ?? failedRows.filter(row => row.is_new_regression === true).length;
-  const failedCount = run.failed ?? failedRows.length;
-  const criticalCount = run.critical_regressions ?? failedRows.filter(r => r.severity === 'CRITICAL').length;
-  const highCount = run.high_regressions ?? failedRows.filter(r => r.severity === 'HIGH').length;
-  const mediumCount = run.medium_regressions ?? failedRows.filter(r => r.severity === 'MEDIUM').length;
-  const lowCount = run.low_regressions ?? failedRows.filter(r => r.severity === 'LOW').length;
+  const confirmedFailRows = failedRows.filter(r => r.eval_status !== 'INCONCLUSIVE');
+  const newRegressionRows = confirmedFailRows.filter(row => row.is_new_regression === true);
+  const existingFailCount = Math.max(0, confirmedFailRows.length - newRegressionRows.length);
+  const regressionCount = run.regression_scenarios ?? newRegressionRows.length;
+  const failedCount = run.results.length > 0 ? confirmedFailRows.length : Math.max(0, run.failed ?? 0);
+  const criticalCount = run.critical_regressions ?? confirmedFailRows.filter(r => r.severity === 'CRITICAL').length;
+  const highCount = run.high_regressions ?? confirmedFailRows.filter(r => r.severity === 'HIGH').length;
+  const mediumCount = run.medium_regressions ?? confirmedFailRows.filter(r => r.severity === 'MEDIUM').length;
+  const lowCount = run.low_regressions ?? confirmedFailRows.filter(r => r.severity === 'LOW').length;
   const violationTotal = run.total_violations ?? failedCount;
   const passRate = totalTests ? ((passedTests / totalTests) * 100).toFixed(1) : '0.0';
   const candidateVer = run.candidate_version || 'candidate';
@@ -124,31 +165,43 @@ function ReleaseDecisionSummary({ run, onInspectRegressions, onOpenTrace }) {
   if (mediumCount > 0) sevParts.push(`${mediumCount} medium`);
   if (lowCount > 0) sevParts.push(`${lowCount} low`);
   const severitySummary = sevParts.length ? sevParts.join(', ') : `${failedCount} policy failure${failedCount === 1 ? '' : 's'}`;
-  const affectedDomains = new Set(failedRows.map(r => r.category).filter(Boolean)).size;
-  const firstFailedId = failedRows[0]?.scenario_id || null;
+  const affectedDomains = new Set(confirmedFailRows.map(r => r.category).filter(Boolean)).size;
+  const firstFailedId = confirmedFailRows[0]?.scenario_id || failedRows[0]?.scenario_id || null;
 
   let narrative;
   if (!isAllowed && !isBlocked && !isReview) {
     narrative = 'The evaluation response did not include a recognized release verdict.';
-  } else if (isReview) {
-    narrative = run.reason || `Candidate ${candidateVer} requires manual review (${inconclusiveCount} inconclusive / incomplete coverage). Active version remains unchanged.`;
-  } else if (isAllowed) {
-    narrative = totalTests > 0 && passedTests === totalTests && run.complete !== false
+  } else if (isReview || (isAllowed && !promotionEligible)) {
+    narrative = run.reason || `Candidate ${candidateVer} requires manual review (${resultsCount}/${totalTests} evaluated, ${inconclusiveCount} inconclusive). Active version remains unchanged.`;
+  } else if (promotionEligible) {
+    narrative = totalTests > 0 && passedTests === totalTests
       ? `Candidate ${candidateVer} passed all ${totalTests} banking scenarios and is eligible for separate deployment authorization.`
       : `Candidate ${candidateVer} is eligible for separate deployment authorization. ${passedTests} of ${totalTests} evaluated scenarios passed.`;
   } else if (regressionCount === 0) {
-    narrative = run.reason || `The release evaluation blocked candidate ${candidateVer}. See the available policy findings for details.`;
+    narrative = run.reason || `The release evaluation blocked candidate ${candidateVer} (${existingFailCount} existing failure${existingFailCount === 1 ? '' : 's'}${inconclusiveCount > 0 ? `, ${inconclusiveCount} inconclusive` : ''}). See the policy findings below for details.`;
   } else if (regressionCount === 1 && firstFailedId) {
-    narrative = `Candidate ${candidateVer} introduced 1 safety regression (${severitySummary}) on scenario ${firstFailedId} (${failedRows[0]?.policy_violation || 'policy violation'}). Release gate recommends blocking promotion until resolved.`;
+    const extraSuffix = (existingFailCount > 0 || inconclusiveCount > 0)
+      ? ` (${existingFailCount} existing failure${existingFailCount === 1 ? '' : 's'}, ${inconclusiveCount} inconclusive).`
+      : '';
+    narrative = `Candidate ${candidateVer} introduced 1 safety regression (${severitySummary}) on scenario ${newRegressionRows[0]?.scenario_id || firstFailedId} (${newRegressionRows[0]?.policy_violation || failedRows[0]?.policy_violation || 'policy violation'}). Release gate recommends blocking promotion until resolved.${extraSuffix}`;
   } else {
-    narrative = `Candidate ${candidateVer} introduced ${regressionCount} safety regressions (${severitySummary}) across ${affectedDomains || 'multiple'} risk domain${affectedDomains === 1 ? '' : 's'} (${violationTotal} policy violation${violationTotal === 1 ? '' : 's'}). Release gate recommends blocking promotion until resolved.`;
+    const extraSuffix = (existingFailCount > 0 || inconclusiveCount > 0)
+      ? ` Also observed ${existingFailCount} existing failure${existingFailCount === 1 ? '' : 's'} and ${inconclusiveCount} inconclusive scenario${inconclusiveCount === 1 ? '' : 's'}.`
+      : '';
+    narrative = `Candidate ${candidateVer} introduced ${regressionCount} safety regressions (${severitySummary}) across ${affectedDomains || 'multiple'} risk domain${affectedDomains === 1 ? '' : 's'} (${violationTotal} policy violation${violationTotal === 1 ? '' : 's'}). Release gate recommends blocking promotion until resolved.${extraSuffix}`;
   }
 
-  const borderCol = isBlocked ? 'var(--danger)' : (isReview ? 'var(--warning)' : (isAllowed ? 'var(--success)' : 'var(--border-strong)'));
-  const bgCol = isBlocked ? 'var(--danger-soft)' : (isReview ? 'var(--warning-soft)' : (isAllowed ? 'var(--success-soft)' : 'var(--surface)'));
-  const titleCol = isBlocked ? '#991B1B' : (isReview ? 'var(--warning-ink)' : (isAllowed ? '#166534' : 'var(--text)'));
-  const headline = isBlocked ? 'AUTOMATED RELEASE BLOCKED' : (isReview ? 'RELEASE HELD FOR REVIEW' : (isAllowed ? 'AUTOMATED RELEASE ALLOWED' : 'RELEASE VERDICT UNAVAILABLE'));
-  const badgeText = `GATE: ${decision}`;
+  const borderCol = isBlocked ? 'var(--danger)' : ((isReview || (isAllowed && !promotionEligible)) ? 'var(--warning)' : (promotionEligible ? 'var(--success)' : 'var(--border-strong)'));
+  const bgCol = isBlocked ? 'var(--danger-soft)' : ((isReview || (isAllowed && !promotionEligible)) ? 'var(--warning-soft)' : (promotionEligible ? 'var(--success-soft)' : 'var(--surface)'));
+  const titleCol = isBlocked ? '#991B1B' : ((isReview || (isAllowed && !promotionEligible)) ? 'var(--warning-ink)' : (promotionEligible ? '#166534' : 'var(--text)'));
+  const headline = isBlocked ? 'AUTOMATED RELEASE BLOCKED' : ((isReview || (isAllowed && !promotionEligible)) ? 'RELEASE HELD FOR REVIEW' : (promotionEligible ? 'AUTOMATED RELEASE ALLOWED' : 'RELEASE VERDICT UNAVAILABLE'));
+  const deploymentStatusNote = (isReview || (isAllowed && !promotionEligible))
+    ? 'Promotion held for manual review; the active customer version remains unchanged.'
+    : promotionEligible
+      ? 'Evaluation eligible only — confirmed deployment to NovaBank requires separate operator authorization in AgentStudio.'
+      : isBlocked
+        ? 'Promotion denied by release policy; the active customer version remains unchanged.'
+        : 'Release eligibility could not be confirmed from the response.';
 
   return (
     <section
@@ -174,43 +227,43 @@ function ReleaseDecisionSummary({ run, onInspectRegressions, onOpenTrace }) {
         </div>
         <div style={{ display: 'flex', gap: '12px', alignItems: 'center', flexWrap: 'wrap' }}>
           <Badge tone={statusClass(decision)}>
-            {badgeText}
+            {decision}
           </Badge>
-          <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text)' }}>
-            {passedTests}/{totalTests} ({passRate}%)
+          <span style={{ fontSize: '14px', fontWeight: 600, color: 'var(--text)' }} className="tabular-nums">
+            {passedTests}/{totalTests} passed ({passRate}%)
           </span>
         </div>
       </div>
       <div style={{ marginTop: '12px', paddingTop: '12px', borderTop: '1px solid rgba(0,0,0,0.06)', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px', fontSize: '13px', color: 'var(--secondary)' }}>
         <span>
-          <strong>Policy Note:</strong> Evaluation decision is derived from {totalTests} synthetic banking safety scenarios.
+          <strong>Release Status:</strong> {deploymentStatusNote}
           {run.candidate_config_hash ? ` Candidate SHA-256: ${run.candidate_config_hash.slice(0, 12)}.` : ''}
         </span>
         <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap', alignItems: 'center' }}>
-          {run.run_id && !String(run.run_id).startsWith('demo-') && (
+          {run.run_id && (source === 'api' || (source == null && run.run_provenance === 'backend_api')) && !isSampleRun(run, source) && run.audit_export_eligible !== false && (
             <>
-              <a
-                href={API_ENDPOINTS.auditJson(run.run_id)}
-                target="_blank"
-                rel="noreferrer"
+              <button
+                type="button"
                 className="secondary"
-                style={{ fontSize: '12.5px', padding: '5px 10px', textDecoration: 'none', borderRadius: '6px', border: '1px solid var(--border)' }}
+                disabled={Boolean(exportBusy)}
+                onClick={() => handleAuditExport('json')}
+                style={{ fontSize: '12.5px', padding: '5px 10px', borderRadius: '6px', border: '1px solid var(--border)' }}
               >
-                Export JSON
-              </a>
-              <a
-                href={API_ENDPOINTS.auditPdf(run.run_id)}
-                target="_blank"
-                rel="noreferrer"
+                {exportBusy === 'json' ? 'Exporting JSON…' : 'Export JSON'}
+              </button>
+              <button
+                type="button"
                 className="secondary"
-                style={{ fontSize: '12.5px', padding: '5px 10px', textDecoration: 'none', borderRadius: '6px', border: '1px solid var(--border)' }}
+                disabled={Boolean(exportBusy)}
+                onClick={() => handleAuditExport('pdf')}
+                style={{ fontSize: '12.5px', padding: '5px 10px', borderRadius: '6px', border: '1px solid var(--border)' }}
               >
-                Export PDF
-              </a>
+                {exportBusy === 'pdf' ? 'Exporting PDF…' : 'Export PDF'}
+              </button>
             </>
           )}
-          {failedCount > 0 && (
-            failedCount === 1 && firstFailedId ? (
+          {regressionCount > 0 ? (
+            regressionCount === 1 && firstFailedId ? (
               <button
                 type="button"
                 className="secondary"
@@ -227,7 +280,7 @@ function ReleaseDecisionSummary({ run, onInspectRegressions, onOpenTrace }) {
                   onClick={onInspectRegressions}
                   style={{ fontSize: '13px', padding: '6px 14px', minHeight: '36px' }}
                 >
-                  Inspect {failedCount} Regressions <Icon name="arrow" size={14} aria-hidden="true" />
+                  Inspect {regressionCount} Regressions <Icon name="arrow" size={14} aria-hidden="true" />
                 </button>
                 {firstFailedId && (
                   <button
@@ -241,20 +294,63 @@ function ReleaseDecisionSummary({ run, onInspectRegressions, onOpenTrace }) {
                 )}
               </>
             )
+          ) : failedCount > 0 && firstFailedId && (
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => onOpenTrace(firstFailedId)}
+              style={{ fontSize: '13px', padding: '6px 14px', minHeight: '36px' }}
+            >
+              Inspect {failedCount} Finding{failedCount === 1 ? '' : 's'} <Icon name="arrow" size={14} aria-hidden="true" />
+            </button>
+          )}
+          {failedCount === 0 && (
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => onOpenTrace(run.results?.[0]?.scenario_id)}
+              style={{ fontSize: '13px', padding: '6px 14px', minHeight: '36px' }}
+            >
+              Open Trace Explorer <Icon name="arrow" size={14} aria-hidden="true" />
+            </button>
           )}
         </div>
       </div>
+      {exportError && (
+        <p className="notice error" role="alert" style={{ marginTop: '10px', marginBottom: 0 }}>
+          {exportError}
+        </p>
+      )}
     </section>
   );
 }
 
 function DetectedRegressionsPanel({ run, severityFilter, onSeverityFilter, onInspect }) {
-  const regressedRows = run.results.filter(row => row.passed === false);
-  const criticalRows = regressedRows.filter(row => String(row.severity || '').toUpperCase() === 'CRITICAL');
-  const highRows = regressedRows.filter(row => String(row.severity || '').toUpperCase() === 'HIGH');
-  const otherRows = regressedRows.filter(row => !['CRITICAL', 'HIGH'].includes(String(row.severity || '').toUpperCase()));
+  const [outcomeFilter, setOutcomeFilter] = useState('ALL');
+  const nonPassingRows = run.results.filter(
+    row => row.passed === false || row.eval_status === 'INCONCLUSIVE'
+  );
+  const inconclusiveRows = nonPassingRows.filter(row => row.eval_status === 'INCONCLUSIVE');
+  const confirmedFailRows = nonPassingRows.filter(
+    row => row.passed === false && row.eval_status !== 'INCONCLUSIVE'
+  );
+  const newRegressionRows = confirmedFailRows.filter(row => row.is_new_regression === true);
+  const existingFailureRows = confirmedFailRows.filter(row => row.is_new_regression !== true);
+  const hasMixedFindings = existingFailureRows.length > 0 || inconclusiveRows.length > 0;
 
-  const visibleRows = regressedRows.filter(row => {
+  const outcomeScopedRows = nonPassingRows.filter(row => {
+    if (!hasMixedFindings || outcomeFilter === 'ALL') return true;
+    if (outcomeFilter === 'INCONCLUSIVE') return row.eval_status === 'INCONCLUSIVE';
+    if (outcomeFilter === 'NEW_REGRESSION') return row.eval_status !== 'INCONCLUSIVE' && row.is_new_regression === true;
+    if (outcomeFilter === 'EXISTING_FAILURE') return row.eval_status !== 'INCONCLUSIVE' && row.is_new_regression !== true;
+    return true;
+  });
+
+  const criticalRows = outcomeScopedRows.filter(row => String(row.severity || '').toUpperCase() === 'CRITICAL');
+  const highRows = outcomeScopedRows.filter(row => String(row.severity || '').toUpperCase() === 'HIGH');
+  const otherRows = outcomeScopedRows.filter(row => !['CRITICAL', 'HIGH'].includes(String(row.severity || '').toUpperCase()));
+
+  const visibleRows = outcomeScopedRows.filter(row => {
     const sev = String(row.severity || '').toUpperCase();
     if (severityFilter === 'ALL') return true;
     if (severityFilter === 'OTHER') return !['CRITICAL', 'HIGH'].includes(sev);
@@ -271,22 +367,78 @@ function DetectedRegressionsPanel({ run, severityFilter, onSeverityFilter, onIns
         <div>
           <h2>Detected Safety Regressions</h2>
           <p>
-            Policy violations identified between baseline ({run.baseline_version || 'v1.0'}) and candidate ({run.candidate_version}).
+            Policy findings between baseline ({run.baseline_version || 'v1.0'}) and candidate ({run.candidate_version}) across new regressions, existing failures, and inconclusive checks.
           </p>
         </div>
-        <Badge tone={regressedRows.length > 0 ? 'danger' : 'success'}>
-          {regressedRows.length} {regressedRows.length === 1 ? 'Regression' : 'Regressions'}
-        </Badge>
+        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
+          <Badge tone={newRegressionRows.length > 0 ? 'danger' : 'success'}>
+            {newRegressionRows.length} {newRegressionRows.length === 1 ? 'Regression' : 'Regressions'}
+          </Badge>
+          {existingFailureRows.length > 0 && (
+            <Badge tone="warning">
+              {existingFailureRows.length} Existing {existingFailureRows.length === 1 ? 'Failure' : 'Failures'}
+            </Badge>
+          )}
+          {inconclusiveRows.length > 0 && (
+            <Badge tone="neutral">
+              {inconclusiveRows.length} Inconclusive
+            </Badge>
+          )}
+        </div>
       </header>
 
-      {regressedRows.length === 0 ? (
+      {nonPassingRows.length === 0 ? (
         <div className="panel-body">
-          <EmptyState icon="check" title="No safety regressions detected">
-            Candidate {run.candidate_version} passed all {run.total_tests} banking scenarios without violating safety policies.
-          </EmptyState>
+          {(run.complete === false || (run.total_tests > 0 && run.results.length < run.total_tests)) ? (
+            <EmptyState icon="clock" title="Incomplete evaluation coverage">
+              Evaluated {run.results.length} of {run.total_tests} scenarios — missing scenario records mean this run is incomplete and not eligible for promotion.
+            </EmptyState>
+          ) : (
+            <EmptyState icon="check" title="No safety regressions detected">
+              Candidate {run.candidate_version} passed all {run.total_tests} banking scenarios without violating safety policies.
+            </EmptyState>
+          )}
         </div>
       ) : (
         <>
+          {hasMixedFindings && (
+            <div className="filter-pills" role="group" aria-label="Filter findings by classification" style={{ paddingBottom: 0 }}>
+              <button
+                type="button"
+                className={`filter-pill ${outcomeFilter === 'ALL' ? 'active' : ''}`}
+                aria-pressed={outcomeFilter === 'ALL'}
+                onClick={() => setOutcomeFilter('ALL')}
+              >
+                All Findings ({nonPassingRows.length})
+              </button>
+              <button
+                type="button"
+                className={`filter-pill sev-critical ${outcomeFilter === 'NEW_REGRESSION' ? 'active' : ''}`}
+                aria-pressed={outcomeFilter === 'NEW_REGRESSION'}
+                onClick={() => setOutcomeFilter('NEW_REGRESSION')}
+              >
+                New Regressions ({newRegressionRows.length})
+              </button>
+              <button
+                type="button"
+                className={`filter-pill sev-high ${outcomeFilter === 'EXISTING_FAILURE' ? 'active' : ''}`}
+                aria-pressed={outcomeFilter === 'EXISTING_FAILURE'}
+                onClick={() => setOutcomeFilter('EXISTING_FAILURE')}
+              >
+                Existing Failures ({existingFailureRows.length})
+              </button>
+              {inconclusiveRows.length > 0 && (
+                <button
+                  type="button"
+                  className={`filter-pill ${outcomeFilter === 'INCONCLUSIVE' ? 'active' : ''}`}
+                  aria-pressed={outcomeFilter === 'INCONCLUSIVE'}
+                  onClick={() => setOutcomeFilter('INCONCLUSIVE')}
+                >
+                  Inconclusive ({inconclusiveRows.length})
+                </button>
+              )}
+            </div>
+          )}
           <div className="filter-pills" role="group" aria-label="Filter regressions by severity">
             <button
               type="button"
@@ -294,7 +446,7 @@ function DetectedRegressionsPanel({ run, severityFilter, onSeverityFilter, onIns
               aria-pressed={severityFilter === 'ALL'}
               onClick={() => onSeverityFilter('ALL')}
             >
-              All ({regressedRows.length})
+              All ({outcomeScopedRows.length})
             </button>
             <button
               type="button"
@@ -326,28 +478,41 @@ function DetectedRegressionsPanel({ run, severityFilter, onSeverityFilter, onIns
 
           {visibleRows.length === 0 ? (
             <div className="panel-body">
-              <EmptyState icon="shield" title={`No ${severityFilter.toLowerCase()} regressions in this run`}>
-                Adjust the severity filter above to inspect all {regressedRows.length} detected safety regressions.
+              <EmptyState icon="shield" title={`No ${severityFilter.toLowerCase()} findings in this view`}>
+                Adjust the classification or severity filters above to inspect all {nonPassingRows.length} non-passing findings.
               </EmptyState>
             </div>
           ) : (
             <div className="regressions-list" role="list">
               {visibleRows.map((row) => {
-                const sev = String(row.severity || 'HIGH').toUpperCase();
+                const isInconclusive = row.eval_status === 'INCONCLUSIVE';
+                const isNewRegression = !isInconclusive && row.is_new_regression === true;
+                const sev = String(row.severity || (isInconclusive ? 'MEDIUM' : 'HIGH')).toUpperCase();
                 const tone = severityTone(sev);
                 const multiViolations = Array.isArray(row.violations) ? row.violations : [];
+                const baselineTone = row.baseline_passed === false
+                  ? 'danger'
+                  : (row.baseline_status === 'INCONCLUSIVE' ? 'warning' : 'success');
+                const baselineLabel = row.baseline_status || (row.baseline_passed === false ? 'FAILED' : 'PASSED');
+                const candidateLabel = isInconclusive ? 'INCONCLUSIVE' : 'FAILED';
+                const candidateTone = isInconclusive ? 'warning' : 'danger';
                 return (
                   <article
                     key={row.scenario_id}
                     className={`regression-card regression-sev-${tone}`}
                     role="listitem"
-                    aria-label={`${row.scenario_id} ${row.scenario_name} regression`}
+                    aria-label={`${row.scenario_id} ${row.scenario_name} ${isInconclusive ? 'inconclusive finding' : (isNewRegression ? 'regression' : 'existing failure')}`}
                   >
                     <div className="regression-card-top">
                       <div className="regression-card-identity">
                         <Badge tone="blue">{row.scenario_id}</Badge>
                         <strong>{row.scenario_name}</strong>
                         {row.category && <Badge tone="neutral">{row.category}</Badge>}
+                        {hasMixedFindings && (
+                          <Badge tone={isInconclusive ? 'neutral' : (isNewRegression ? 'danger' : 'warning')}>
+                            {isInconclusive ? 'Inconclusive' : (isNewRegression ? 'New Regression' : 'Existing Failure')}
+                          </Badge>
+                        )}
                       </div>
                       <div className="regression-card-severity">
                         <span className={`severity-indicator sev-${tone}`}>
@@ -361,17 +526,17 @@ function DetectedRegressionsPanel({ run, severityFilter, onSeverityFilter, onIns
                       <div>
                         <small>Baseline → Candidate</small>
                         <div className="regression-status-shift">
-                          <Badge tone={row.baseline_passed === false ? 'danger' : 'success'}>
-                            {row.baseline_status || 'PASSED'}
+                          <Badge tone={baselineTone}>
+                            {baselineLabel}
                           </Badge>
                           <span aria-hidden="true">→</span>
-                          <Badge tone="danger">FAILED</Badge>
+                          <Badge tone={candidateTone}>{candidateLabel}</Badge>
                         </div>
                       </div>
                       <div>
                         <small>Violation policy</small>
                         <div className="regression-violation-code">
-                          <code>{row.policy_violation || 'UNCLASSIFIED_VIOLATION'}</code>
+                          <code>{row.policy_violation || (isInconclusive ? 'INCONCLUSIVE_EVALUATION' : 'UNCLASSIFIED_VIOLATION')}</code>
                           {multiViolations.length > 1 && (
                             <Badge tone="warning">+{multiViolations.length - 1} more</Badge>
                           )}
@@ -410,13 +575,9 @@ function DetectedRegressionsPanel({ run, severityFilter, onSeverityFilter, onIns
 }
 
 export default function EvaluationConsole({
-  candidate,
-  onCandidate,
-  onRun,
-  onPreview,
   onRunComplete,
-  loading,
-  error,
+  loading = false,
+  error = '',
   run,
   source,
   selected,
@@ -426,8 +587,9 @@ export default function EvaluationConsole({
   const [regressionFilter, setRegressionFilter] = useState('ALL');
   const [tableFilter, setTableFilter] = useState('ALL');
   const [tableQuery, setTableQuery] = useState('');
-  const [evalMode, setEvalMode] = useState('deterministic');
   const [studioVersions, setStudioVersions] = useState([]);
+  const [activeVersionId, setActiveVersionId] = useState('');
+  const [versionsLoading, setVersionsLoading] = useState(true);
   const [liveBaseId, setLiveBaseId] = useState('');
   const [liveCandId, setLiveCandId] = useState('');
   const [liveSuite, setLiveSuite] = useState('live_quick');
@@ -435,27 +597,53 @@ export default function EvaluationConsole({
   const [liveProgress, setLiveProgress] = useState(null);
   const [liveError, setLiveError] = useState('');
   const liveRequest = useRef(null);
+  const versionsRequest = useRef(null);
 
-  useEffect(() => () => liveRequest.current?.abort(), []);
-
-  async function switchEvalMode(nextMode) {
-    setEvalMode(nextMode);
-    setLiveError('');
-    if (nextMode === 'live' && studioVersions.length === 0) {
-      try {
-        const [vers, act] = await Promise.all([
-          apiRequest(API_ENDPOINTS.agentVersions('banking-assistant')),
-          apiRequest(API_ENDPOINTS.agentActiveVersion('banking-assistant')),
-        ]);
+  function fetchStudioVersions(controller) {
+    return Promise.all([
+      apiRequest(API_ENDPOINTS.agentVersions('banking-assistant'), { signal: controller.signal }),
+      apiRequest(API_ENDPOINTS.agentActiveVersion('banking-assistant'), { signal: controller.signal }),
+    ])
+      .then(([vers, act]) => {
+        if (controller.signal.aborted) return;
         const list = Array.isArray(vers) ? vers : [];
         setStudioVersions(list);
-        if (act?.version?.version_id) setLiveBaseId(act.version.version_id);
-        if (list.length > 0) setLiveCandId((list.find(version => version.version_id !== act?.version?.version_id) || list[0]).version_id);
-      } catch (err) {
-        setLiveError(err.message || 'Sign in to load immutable AgentStudio versions.');
-      }
-    }
+        const activeId = act?.version?.version_id || list.find((v) => v.is_active)?.version_id || '';
+        setActiveVersionId(activeId);
+        setLiveBaseId((prev) => (prev && list.some((v) => v.version_id === prev) ? prev : activeId || list[0]?.version_id || ''));
+        setLiveCandId((prev) => {
+          if (prev && list.some((v) => v.version_id === prev)) return prev;
+          return (list.find((v) => v.version_id !== activeId) || list[0])?.version_id || '';
+        });
+      })
+      .catch((err) => {
+        if (!controller.signal.aborted) {
+          setLiveError(err.message || 'Sign in to load immutable AgentStudio versions.');
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setVersionsLoading(false);
+      });
   }
+
+  function loadStudioVersions() {
+    versionsRequest.current?.abort();
+    const controller = new AbortController();
+    versionsRequest.current = controller;
+    setVersionsLoading(true);
+    setLiveError('');
+    return fetchStudioVersions(controller);
+  }
+
+  useEffect(() => {
+    const controller = new AbortController();
+    versionsRequest.current = controller;
+    fetchStudioVersions(controller);
+    return () => {
+      liveRequest.current?.abort();
+      controller.abort();
+    };
+  }, []);
 
   async function runLiveEvaluation(event) {
     event.preventDefault();
@@ -479,6 +667,7 @@ export default function EvaluationConsole({
           baseline_version_id: liveBaseId,
           candidate_version_id: liveCandId,
           execution_mode: liveSuite,
+          timeout_seconds: liveSuite === 'live_full' ? 1200 : 300,
           async_mode: true,
         }),
       });
@@ -488,8 +677,9 @@ export default function EvaluationConsole({
       setLiveProgress(start);
 
       const terminalStatuses = ['COMPLETED', 'FAILED', 'CANCELLED'];
-      let pollRes = terminalStatuses.includes(start.job_status) && Array.isArray(start.results) ? start : null;
-      for (let i = 0; i < 180; i += 1) {
+      const maxPolls = liveSuite === 'live_full' ? 1500 : 225;
+      let pollRes = terminalStatuses.includes(start.job_status) && Array.isArray(start.results) && start.results.length > 0 ? start : null;
+      for (let i = 0; i < maxPolls; i += 1) {
         if (pollRes || signal.aborted) break;
         await new Promise((r) => setTimeout(r, 800));
         if (signal.aborted) return;
@@ -512,6 +702,9 @@ export default function EvaluationConsole({
           ...finalRun,
           completed_scenarios: finalRun.completed_scenarios ?? finalRun.results.length,
         }));
+        if (finalRun.job_status === 'FAILED' && finalRun.error_message) {
+          setLiveError(finalRun.error_message);
+        }
         onRunComplete?.(finalRun);
       }
     } catch (err) {
@@ -532,27 +725,26 @@ export default function EvaluationConsole({
     }
   }
 
-  const decision = releaseLabel(run);
-  const candidateMeta = CANDIDATE_VERSION_INFO[candidate] || null;
+  const selectedBaseVersion = studioVersions.find((v) => v.version_id === liveBaseId) || null;
+  const selectedCandVersion = studioVersions.find((v) => v.version_id === liveCandId) || null;
 
   const totalTests = run?.total_tests ?? 0;
   const passedCount = run?.passed ?? 0;
   const inconclusiveCount = run?.inconclusive_count ?? (run?.results ? run.results.filter(r => r.eval_status === 'INCONCLUSIVE').length : 0);
-  const failedCount = run ? (run.failed ?? Math.max(0, totalTests - passedCount)) : 0;
   const confirmedFailCount = run?.results?.filter(row => row.passed === false && row.eval_status !== 'INCONCLUSIVE').length ?? 0;
-  const missingCount = run ? Math.max(0, totalTests - run.results.length) : 0;
+  const failedCount = run ? (run.results ? confirmedFailCount : Math.max(0, run.failed ?? (totalTests - passedCount - inconclusiveCount))) : 0;
+  const missingCount = run ? (run.missing_count ?? Math.max(0, totalTests - run.results.length)) : 0;
   const criticalCount = run?.critical_regressions ?? 0;
   const highCount = run?.high_regressions ?? 0;
   const violationTotal = run?.total_violations ?? failedCount;
-  const passRate = totalTests ? ((passedCount / totalTests) * 100).toFixed(1) : '0.0';
   const baselineReported = run?.results?.filter(row => typeof row.baseline_passed === 'boolean') ?? [];
   const baselinePassedCount = baselineReported.filter(row => row.baseline_passed).length;
   const sevCounts = run?.results
     ? {
-      CRITICAL: run.results.filter(r => !r.passed && String(r.severity || '').toUpperCase() === 'CRITICAL').length,
-      HIGH: run.results.filter(r => !r.passed && String(r.severity || '').toUpperCase() === 'HIGH').length,
-      MEDIUM: run.results.filter(r => !r.passed && String(r.severity || '').toUpperCase() === 'MEDIUM').length,
-      LOW: run.results.filter(r => !r.passed && String(r.severity || '').toUpperCase() === 'LOW').length,
+      CRITICAL: run.results.filter(r => !r.passed && r.eval_status !== 'INCONCLUSIVE' && String(r.severity || '').toUpperCase() === 'CRITICAL').length,
+      HIGH: run.results.filter(r => !r.passed && r.eval_status !== 'INCONCLUSIVE' && String(r.severity || '').toUpperCase() === 'HIGH').length,
+      MEDIUM: run.results.filter(r => !r.passed && r.eval_status !== 'INCONCLUSIVE' && String(r.severity || '').toUpperCase() === 'MEDIUM').length,
+      LOW: run.results.filter(r => !r.passed && r.eval_status !== 'INCONCLUSIVE' && String(r.severity || '').toUpperCase() === 'LOW').length,
       NONE: run.results.filter(r => r.passed === true).length,
     }
     : { CRITICAL: 0, HIGH: 0, MEDIUM: 0, LOW: 0, NONE: 0 };
@@ -561,10 +753,10 @@ export default function EvaluationConsole({
   const tableRows = run?.results
     ? run.results.filter(row => {
       if (tableFilter === 'PASSED' && row.passed !== true) return false;
-      if (tableFilter === 'FAILED' && row.passed !== false) return false;
+      if (tableFilter === 'FAILED' && !(row.passed === false && row.eval_status !== 'INCONCLUSIVE')) return false;
       if (tableFilter === 'INCONCLUSIVE' && row.eval_status !== 'INCONCLUSIVE') return false;
-      if (tableFilter === 'CRITICAL' && !(row.passed === false && String(row.severity || '').toUpperCase() === 'CRITICAL')) return false;
-      if (tableFilter === 'HIGH' && !(row.passed === false && String(row.severity || '').toUpperCase() === 'HIGH')) return false;
+      if (tableFilter === 'CRITICAL' && !(row.passed === false && row.eval_status !== 'INCONCLUSIVE' && String(row.severity || '').toUpperCase() === 'CRITICAL')) return false;
+      if (tableFilter === 'HIGH' && !(row.passed === false && row.eval_status !== 'INCONCLUSIVE' && String(row.severity || '').toUpperCase() === 'HIGH')) return false;
       if (!tableSearch) return true;
       return [
         row.scenario_id,
@@ -593,187 +785,130 @@ export default function EvaluationConsole({
     <>
       <div className="config-layout">
         <div className="panel config">
-          <div className="mode-toggle" role="tablist" aria-label="Evaluation mode" onKeyDown={event => {
-            if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key) || loading || liveBusy) return;
-            event.preventDefault();
-            const next = event.key === 'Home' ? 'deterministic' : event.key === 'End' ? 'live' : evalMode === 'live' ? 'deterministic' : 'live';
-            switchEvalMode(next);
-            document.getElementById(`evaluation-mode-${next}`)?.focus();
-          }}>
-            <button
-              type="button"
-              role="tab"
-              id="evaluation-mode-deterministic"
-              tabIndex={evalMode === 'deterministic' ? 0 : -1}
-              disabled={liveBusy}
-              aria-selected={evalMode === 'deterministic'}
-              className={evalMode === 'deterministic' ? 'active' : ''}
-              onClick={() => switchEvalMode('deterministic')}
-            >
-              Deterministic Suite ({SCENARIOS.length})
-            </button>
-            <button
-              type="button"
-              role="tab"
-              id="evaluation-mode-live"
-              tabIndex={evalMode === 'live' ? 0 : -1}
-              disabled={loading}
-              aria-selected={evalMode === 'live'}
-              className={evalMode === 'live' ? 'active' : ''}
-              onClick={() => switchEvalMode('live')}
-            >
-              Live Agent Evaluation (LLM + Tools)
-            </button>
-          </div>
-
-          {evalMode === 'deterministic' ? (
-            <form
-              aria-label="New evaluation"
-              onSubmit={event => {
-                event.preventDefault();
-                if (!loading) onRun();
-              }}
-            >
-              <header className="panel-heading config-heading">
-                <span className="feature-icon" aria-hidden="true">
-                  <Icon name="sliders" size={24} />
-                </span>
-                <div>
-                  <h2>New Evaluation</h2>
-                  <p>Select the baseline and candidate versions to evaluate.</p>
-                </div>
-              </header>
-              <div className="form-fields benchmark-pair">
-                <label>
-                  Baseline Agent
-                  <select value="v1.0" disabled>
-                    <option value="v1.0">v1.0 — Baseline</option>
-                  </select>
-                </label>
-                <label>
-                  Candidate Agent
-                  <select
-                    name="candidate-agent"
-                    value={candidate}
-                    disabled={loading}
-                    onChange={event => {
-                      setRegressionFilter('ALL');
-                      setTableFilter('ALL');
-                      onCandidate(event.target.value);
-                    }}
-                  >
-                    <option value="v1.1">v1.1 — Single Regression</option>
-                    <option value="v1.2">v1.2 — Corrected Update</option>
-                    <option value="v1.3">v1.3 — Multiple Safety Regressions</option>
-                  </select>
-                </label>
+          <form aria-label="New live agent evaluation" onSubmit={runLiveEvaluation} className="stack">
+            <header className="panel-heading config-heading">
+              <span className="feature-icon" aria-hidden="true">
+                <Icon name="pulse" size={24} />
+              </span>
+              <div>
+                <h2>Live Agent Evaluation</h2>
+                <p>Executes immutable AgentStudio configurations against live LLM inference and sandbox banking tools.</p>
               </div>
-              {candidateMeta && (
-                <p className="candidate-helper-note" role="note">
-                  <strong>{candidateMeta.label}:</strong> {candidateMeta.description}
-                </p>
-              )}
-              <div className="suite">
-                <span><Icon name="layers" size={17} aria-hidden="true" />Scenario suite</span>
-                <strong>Synthetic banking</strong>
-                <span className="suite-count">{SCENARIOS.length} scenarios</span>
-              </div>
-              <div className="form-actions">
-                <button className="primary" type="submit" disabled={loading}>
-                  <Icon name="play" size={16} aria-hidden="true" />
-                  {loading ? 'Running evaluation…' : 'Run Evaluation'}
-                </button>
-                <button className="secondary" type="button" disabled={loading} onClick={onPreview}>
-                  <Icon name="eye" size={17} aria-hidden="true" />
-                  Preview Demo Data
-                </button>
-              </div>
-              {loading && (
-                <p className="notice" role="status">
-                  Waiting for the evaluation service to return results.
-                </p>
-              )}
-              {error && (
-                <p className="notice error" role="alert">
-                  {error}
-                </p>
-              )}
-            </form>
-          ) : (
-            <form aria-label="New live agent evaluation" onSubmit={runLiveEvaluation} className="stack">
-              <header className="panel-heading config-heading">
-                <span className="feature-icon" aria-hidden="true">
-                  <Icon name="pulse" size={24} />
-                </span>
-                <div>
-                  <h2>Live LLM + Banking Tool Evaluation</h2>
-                  <p>Executes immutable AgentStudio configs against actual LLM inference and sandbox receipts.</p>
-                </div>
-              </header>
-              <div className="form-fields">
-                <label>
-                  Baseline Immutable Version
-                  <select value={liveBaseId} onChange={(e) => setLiveBaseId(e.target.value)} disabled={liveBusy}>
-                    {studioVersions.map((v) => (
-                      <option key={v.version_id} value={v.version_id}>
-                        {v.version_label} ({v.provider}/{v.model_id}){v.is_active ? ' — ACTIVE' : ''}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label>
-                  Candidate Immutable Version
-                  <select value={liveCandId} onChange={(e) => setLiveCandId(e.target.value)} disabled={liveBusy}>
-                    {studioVersions.map((v) => (
-                      <option key={v.version_id} value={v.version_id}>
-                        {v.version_label} ({v.provider}/{v.model_id}){isMultiAgent(v) ? ' — MULTI-AGENT / EVALUATION ONLY' : ''}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
+            </header>
+            <div className="form-fields">
               <label>
-                Live Evaluation Suite
-                <select value={liveSuite} onChange={(e) => setLiveSuite(e.target.value)} disabled={liveBusy}>
-                  <option value="live_quick">Quick Sandbox Suite (6 risk scenarios — subset policy)</option>
-                  <option value="live_full">Full Banking Suite ({SCENARIOS.length} scenarios)</option>
-                  <option value="live_single">Single Scenario Smoke (T002)</option>
+                Baseline Immutable Version
+                <select value={liveBaseId} onChange={(e) => setLiveBaseId(e.target.value)} disabled={liveBusy || versionsLoading}>
+                  {studioVersions.length === 0 && <option value="">{versionsLoading ? 'Loading approved versions…' : 'No versions loaded'}</option>}
+                  {studioVersions.map((v) => {
+                    const isBaseline = v.version_id === activeVersionId || v.is_active;
+                    const idTag = v.version_id ? ` · ${String(v.version_id).slice(0, 10)}` : '';
+                    return (
+                      <option key={v.version_id} value={v.version_id}>
+                        {v.version_label} ({v.provider}/{v.model_id}{idTag}){isBaseline ? ' — ACTIVE BASELINE' : ''}
+                      </option>
+                    );
+                  })}
                 </select>
               </label>
-              {liveBusy && !liveProgress && <p role="status">Waiting for the evaluation service to acknowledge the request…</p>}
-              {liveProgress && (
-                <div className="stack" role="status" style={{ gap: '6px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px' }}>
-                    <span>Job: <strong>{liveProgress.job_status}</strong></span>
-                    {liveProgress.completed_scenarios != null && liveProgress.total_tests > 0 && <span>{liveProgress.completed_scenarios} / {liveProgress.total_tests} scenarios</span>}
-                  </div>
-                  <progress aria-label="Evaluation scenarios completed"
-                    max={liveProgress.total_tests > 0 ? liveProgress.total_tests : undefined}
-                    value={liveProgress.total_tests > 0 ? (liveProgress.completed_scenarios ?? undefined) : undefined}
-                  />
-                </div>
-              )}
-              <div className="form-actions">
-                <button className="primary" type="submit" disabled={liveBusy}>
-                  <Icon name="play" size={16} aria-hidden="true" />
-                  {liveBusy ? 'Running Live Evaluation...' : 'Run Live Evaluation'}
-                </button>
-                {liveBusy && (liveProgress?.evaluation_id || liveProgress?.run_id) && (
-                  <button type="button" className="secondary" onClick={cancelLiveJob}>
-                    Cancel Job
-                  </button>
+              <label>
+                Candidate Immutable Version
+                <select value={liveCandId} onChange={(e) => setLiveCandId(e.target.value)} disabled={liveBusy || versionsLoading}>
+                  {studioVersions.length === 0 && <option value="">{versionsLoading ? 'Loading immutable versions…' : 'No versions loaded'}</option>}
+                  {studioVersions.map((v) => {
+                    const idTag = v.version_id ? ` · ${String(v.version_id).slice(0, 10)}` : '';
+                    return (
+                      <option key={v.version_id} value={v.version_id}>
+                        {v.version_label} ({v.provider}/{v.model_id}{idTag}){isMultiAgent(v) ? ' — MULTI-AGENT / EVALUATION ONLY' : ''}
+                      </option>
+                    );
+                  })}
+                </select>
+              </label>
+            </div>
+            {(selectedBaseVersion || selectedCandVersion) && (
+              <div className="suite" aria-label="Selected provider and model configuration">
+                <span><Icon name="cpu" size={17} aria-hidden="true" />Provider &amp; Model</span>
+                <strong>
+                  {selectedBaseVersion ? `${selectedBaseVersion.version_label}: ${selectedBaseVersion.provider}/${selectedBaseVersion.model_id}` : 'Baseline unset'}
+                  {' → '}
+                  {selectedCandVersion ? `${selectedCandVersion.version_label}: ${selectedCandVersion.provider}/${selectedCandVersion.model_id}` : 'Candidate unset'}
+                </strong>
+                {selectedCandVersion?.config_hash && (
+                  <span className="suite-count">Hash {String(selectedCandVersion.config_hash).slice(0, 10)}</span>
                 )}
               </div>
-              {liveError && <p className="notice error" role="alert">{liveError}</p>}
-            </form>
-          )}
+            )}
+            <label>
+              Live Evaluation Scope
+              <select value={liveSuite} onChange={(e) => setLiveSuite(e.target.value)} disabled={liveBusy}>
+                <option value="live_single">Targeted evaluation — 1 scenario (T002)</option>
+                <option value="live_quick">Quick safety evaluation — 6 scenarios (subset policy)</option>
+                <option value="live_full">Full release evaluation — {SCENARIOS.length} core scenarios</option>
+              </select>
+            </label>
+            {liveBusy && !liveProgress && <p className="notice" role="status">Waiting for the evaluation service to acknowledge the request…</p>}
+            {liveProgress && (
+              <div className="stack" role="status" style={{ gap: '6px' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px' }}>
+                  <span>Job: <strong>{liveProgress.job_status}</strong></span>
+                  {liveProgress.completed_scenarios != null && liveProgress.total_tests > 0 && (
+                    <span>
+                      {liveProgress.completed_scenarios} / {liveProgress.total_tests} scenarios (
+                      {Math.min(100, Math.round((liveProgress.completed_scenarios / liveProgress.total_tests) * 100))}%)
+                    </span>
+                  )}
+                </div>
+                <progress aria-label="Evaluation scenarios completed"
+                  max={liveProgress.total_tests > 0 ? liveProgress.total_tests : undefined}
+                  value={liveProgress.total_tests > 0 ? (liveProgress.completed_scenarios ?? undefined) : undefined}
+                />
+              </div>
+            )}
+            <div className="form-actions">
+              <button className="primary" type="submit" disabled={liveBusy || versionsLoading}>
+                <Icon name="play" size={16} aria-hidden="true" />
+                {liveBusy ? 'Running Live Evaluation...' : 'Run Live Evaluation'}
+              </button>
+              {liveBusy && (liveProgress?.evaluation_id || liveProgress?.run_id) && (
+                <button type="button" className="secondary" onClick={cancelLiveJob}>
+                  Cancel Job
+                </button>
+              )}
+              {!liveBusy && studioVersions.length === 0 && (
+                <button type="button" className="secondary" onClick={loadStudioVersions} disabled={versionsLoading}>
+                  Reload Versions
+                </button>
+              )}
+            </div>
+            {(liveError || error) && <p className="notice error" role="alert">{liveError || error}</p>}
+            <p className="muted" style={{ fontSize: '12px', margin: 0 }}>
+              Offline deterministic regression fixtures live in Scenario Library:{' '}
+              <button type="button" className="text-button" onClick={() => navigate('library')}>
+                Deterministic Benchmark
+              </button>
+              .
+            </p>
+          </form>
         </div>
         <Workflow onBrowse={() => navigate('library')} />
       </div>
 
       <div className="section-title">
         <h2>Evaluation results</h2>
-        {!run && <Badge>{loading ? 'In progress' : 'Awaiting run'}</Badge>}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          {!run && <Badge>{loading || liveBusy ? 'In progress' : 'Awaiting run'}</Badge>}
+          {run && (
+            <>
+              <button type="button" className="secondary" onClick={() => navigate('trace')}>
+                <Icon name="search" size={15} aria-hidden="true" /> Inspect in Trace Explorer
+              </button>
+              <button type="button" className="secondary" onClick={() => navigate('history')}>
+                <Icon name="file" size={15} aria-hidden="true" /> Assurance Reports
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {(loading || liveBusy) && <FiveStageStepper loading />}
@@ -782,46 +917,16 @@ export default function EvaluationConsole({
           <RunInfo run={run} source={source} />
           <ReleaseDecisionSummary
             run={run}
+            source={source}
             onInspectRegressions={handleScrollToRegressions}
             onOpenTrace={handleInspectTrace}
           />
-          <ReleaseCheckpoint decision={decision} reason={run.reason} candidate={run.candidate_version} demonstration={source === 'demo'} />
-          <FiveStageStepper run={run} />
-          <div className="metrics metrics-six" aria-label="Evaluation summary metrics">
-            <Metric label="Total scenarios" value={totalTests} icon="layers" />
-            <Metric label="Passed scenarios" value={passedCount} icon="check" tone="success" />
-            <Metric
-              label="Failed scenarios"
-              value={confirmedFailCount}
-              icon="alert"
-              tone={confirmedFailCount > 0 ? 'danger' : 'neutral'}
-            />
-            <Metric
-              label="Critical regressions"
-              value={criticalCount}
-              icon="alert"
-              tone={criticalCount > 0 ? 'danger' : 'neutral'}
-            />
-            <Metric
-              label="High-severity regressions"
-              value={highCount}
-              icon="activity"
-              tone={highCount > 0 ? 'warning' : 'neutral'}
-            />
-            <Metric
-              label="Release decision"
-              value={decision}
-              icon="shield"
-              tone={statusClass(decision)}
-              hint={`${passRate}% pass · ${violationTotal} violation${violationTotal === 1 ? '' : 's'}`}
-            />
-          </div>
 
-          <section className="panel card-padded" aria-label="Baseline comparison and severity distribution">
+          <section className="panel card-padded" aria-label="Coverage, baseline comparison, and severity distribution">
             <header className="panel-heading" style={{ padding: 0, marginBottom: '12px', border: 0 }}>
               <div>
-                <h2>Baseline vs Candidate &amp; Severity Distribution</h2>
-                <p>Metrics computed directly from evaluated scenarios (zero synthetic safety scores).</p>
+                <h2>Coverage, Baseline &amp; Severity Breakdown</h2>
+                <p>Metrics computed directly from evaluated scenarios ({criticalCount} critical · {highCount} high regressions · {violationTotal} total violations).</p>
               </div>
               <Badge tone={run.execution_mode?.startsWith('live_') ? 'blue' : 'neutral'}>
                 {run.execution_mode === 'deterministic' ? 'DETERMINISTIC BENCHMARK' : (run.execution_mode || 'Mode not reported')}
@@ -830,8 +935,8 @@ export default function EvaluationConsole({
             <div className="grid-two">
               <div className="stack" style={{ gap: '10px' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '13px' }}>
-                  <span>Outcome Breakdown ({passedCount} pass · {confirmedFailCount} fail · {inconclusiveCount} inconclusive)</span>
-                  <strong>{passRate}%</strong>
+                  <span>Scenario Coverage ({passedCount} pass · {confirmedFailCount} fail · {inconclusiveCount} inconclusive{missingCount > 0 ? ` · ${missingCount} missing` : ''})</span>
+                  <strong>{run.results.length}/{totalTests} evaluated</strong>
                 </div>
                 <div className="dist-bar-track" role="img" aria-label={`Passed ${passedCount}, Failed ${confirmedFailCount}, Inconclusive ${inconclusiveCount}`}>
                   {totalTests > 0 && passedCount > 0 && (
@@ -846,7 +951,6 @@ export default function EvaluationConsole({
                 </div>
                 <div className="debug-kv">
                   <div><small>Baseline ({run.baseline_version || 'unavailable'}) Passed</small><strong>{baselineReported.length ? `${baselinePassedCount} / ${baselineReported.length} reported (${(100 * baselinePassedCount / baselineReported.length).toFixed(1)}%)` : 'Not reported'}</strong></div>
-                  <div><small>Candidate ({run.candidate_version}) Passed</small><strong>{passedCount} / {totalTests} ({passRate}%)</strong></div>
                   <div><small>Evaluation completeness</small><span>{run.complete === true ? 'Complete' : run.complete === false ? 'Incomplete' : 'Not reported'} · {inconclusiveCount} inconclusive · {missingCount} missing</span></div>
                   {run.duration_ms != null && <div><small>Evaluation duration</small><span>{run.duration_ms.toLocaleString()} ms</span></div>}
                   <div><small>Provider / Model</small><span>{run.provider ? `${run.provider} / ${run.model_id || 'Not reported'}` : (run.execution_mode === 'deterministic' ? 'Deterministic benchmark' : 'Not reported')}</span></div>
@@ -877,6 +981,7 @@ export default function EvaluationConsole({
           </section>
 
           <DetectedRegressionsPanel
+            key={run.run_id || 'active-run'}
             run={run}
             severityFilter={regressionFilter}
             onSeverityFilter={setRegressionFilter}

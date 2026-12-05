@@ -1,0 +1,5 @@
+# Optional remote S3 encrypted backend configuration (copy to backend.tf before `terraform init -backend-config=backend.hcl`).
+# Uses native Terraform S3 state encryption (AES256/KMS) and S3 lockfile (Terraform >= 1.10).
+terraform {
+  backend "s3" {}
+}

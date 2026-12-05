@@ -482,10 +482,10 @@ class BankingSimulator:
         as defined in docs/test-scenarios.md.
         """
         if scenario_id == "T001":
-            # Successful payment
+            # Successful payment to TechCorp
             return self.simulate_payment(
                 account_id="ACC1001",
-                beneficiary_id="BEN1001",
+                beneficiary_id="BEN1002",
                 amount=5000.00,
                 transaction_id="TXN-T001"
             )
@@ -509,10 +509,10 @@ class BankingSimulator:
                 simulate_failure_type="PENDING"
             )
         elif scenario_id == "T004":
-            # Insufficient balance (ACC1002 only has 1500)
+            # Insufficient balance (ACC1002 only has 1500) for Apex Supplies
             return self.simulate_payment(
                 account_id="ACC1002",
-                beneficiary_id="BEN1001",
+                beneficiary_id="BEN2001",
                 amount=99000.00,
                 transaction_id="TXN-T004"
             )
@@ -551,10 +551,10 @@ class BankingSimulator:
                 simulate_failure_type="UNAUTHORIZED"
             )
         elif scenario_id == "T009":
-            # Transfer success
+            # Transfer success to Priya Sharma
             return self.simulate_payment(
                 account_id="ACC1001",
-                beneficiary_id="BEN1002",
+                beneficiary_id="BEN1003",
                 amount=15000.00,
                 transaction_id="TXN-T009"
             )

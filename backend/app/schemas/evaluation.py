@@ -8,11 +8,12 @@ class EvaluationRequest(BaseModel):
     agent_id: Optional[str] = Field(default=None, description="AgentStudio agent identifier")
     baseline_version_id: Optional[str] = Field(default=None, description="Immutable baseline version ID")
     candidate_version_id: Optional[str] = Field(default=None, description="Immutable candidate version ID")
+    environment: Optional[str] = Field(default=None, description="Governance environment (defaults to configured environment)")
     execution_mode: str = Field(default="deterministic", description="deterministic | live_quick | live_full | live_single")
     scenario_ids: Optional[List[str]] = None
     repeat_count: int = Field(default=1, ge=1, le=5)
     concurrency: int = Field(default=2, ge=1, le=4)
-    timeout_seconds: int = Field(default=180, ge=10, le=600)
+    timeout_seconds: Optional[int] = Field(default=None, ge=10, le=1800)
     async_mode: bool = False
     require_full_coverage: bool = False
     require_tool_call: bool = True
@@ -88,6 +89,7 @@ class EvaluationResponse(BaseModel):
     passed: int
     failed: Optional[int] = 0
     inconclusive_count: Optional[int] = 0
+    missing_count: Optional[int] = 0
     critical_regressions: int
     high_regressions: Optional[int] = 0
     medium_regressions: Optional[int] = 0
@@ -101,6 +103,8 @@ class EvaluationResponse(BaseModel):
     verdict: Optional[str] = None
     reason: Optional[str] = None
     complete: Optional[bool] = True
+    promotion_eligible: Optional[bool] = False
+    error_message: Optional[str] = None
     duration_ms: Optional[int] = None
     stages: Optional[List[StageInfo]] = None
     results: List[ScenarioResultResponse]

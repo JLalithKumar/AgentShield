@@ -5,34 +5,46 @@ import os
 from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, HTTPException, Query, Response, status
 
-from agent_runtime.providers import GROQ_KNOWN_TOOL_MODELS, GroqProvider, OllamaProvider
+from agent_runtime.providers import (
+    CEREBRAS_KNOWN_TOOL_MODELS,
+    GROQ_KNOWN_TOOL_MODELS,
+    CerebrasProvider,
+    GroqProvider,
+    OllamaProvider,
+)
 from backend.app.banking.tools import list_tool_catalog
 from backend.app.services.runtime_service import build_runtime_config
 
 models_router = APIRouter(prefix="/models", tags=["Models & Providers"])
 tools_router = APIRouter(prefix="/tools", tags=["Banking Tools"])
 
-_SUPPORTED_PROVIDERS = {"ollama", "groq"}
+_SUPPORTED_PROVIDERS = {"ollama", "groq", "cerebras"}
 
 
 @models_router.get("/health")
 def get_providers_health(response: Response = None):
-    """Return live health & configuration status for Ollama and Groq (without exposing secrets)."""
+    """Return live health & configuration status for Ollama, Groq, and Cerebras (without exposing secrets)."""
     if response is not None:
         response.headers["Cache-Control"] = "no-store"
     cfg = build_runtime_config()
     ollama_health = OllamaProvider(cfg).health()
     groq_health = GroqProvider(cfg).health()
+    cerebras_health = CerebrasProvider(cfg).health()
     explicit_default = (os.getenv("LLM_DEFAULT_PROVIDER") or "").strip().lower()
     if explicit_default in _SUPPORTED_PROVIDERS:
         default_provider = explicit_default
+    elif groq_health["configured"] and not ollama_health["healthy"]:
+        default_provider = "groq"
+    elif cerebras_health["configured"] and not ollama_health["healthy"]:
+        default_provider = "cerebras"
     else:
-        default_provider = "groq" if (groq_health["configured"] and not ollama_health["healthy"]) else "ollama"
+        default_provider = "ollama"
     return {
         "default_provider": default_provider,
         "providers": {
             "ollama": ollama_health,
             "groq": groq_health,
+            "cerebras": cerebras_health,
         },
     }
 
@@ -56,7 +68,7 @@ def list_available_models(
             )
         targets = [normalized_provider]
     else:
-        targets = ["ollama", "groq"]
+        targets = ["ollama", "groq", "cerebras"]
 
     if "ollama" in targets:
         p = OllamaProvider(cfg)
@@ -101,6 +113,40 @@ def list_available_models(
                 for item in GROQ_KNOWN_TOOL_MODELS
             ]
         out["providers"]["groq"] = {
+            "healthy": health["healthy"],
+            "configured": health["configured"],
+            "error": err,
+            "models": models,
+        }
+        out["models"].extend(models)
+
+    if "cerebras" in targets:
+        p = CerebrasProvider(cfg)
+        health = p.health()
+        models = []
+        err = None
+        if health["configured"]:
+            try:
+                models = p.list_models()
+            except Exception as exc:
+                err = str(exc)
+        else:
+            err = health["message"]
+            models = [
+                {
+                    "id": item["id"],
+                    "name": item["id"],
+                    "provider": "cerebras",
+                    "model_revision": None,
+                    "is_pinned_revision": False,
+                    "supports_tools": item["supports_tools"],
+                    "tool_support_verified": True,
+                    "available": False,
+                    "details": {"family": item["family"], "requires_env": "CEREBRAS_API_KEY"},
+                }
+                for item in CEREBRAS_KNOWN_TOOL_MODELS
+            ]
+        out["providers"]["cerebras"] = {
             "healthy": health["healthy"],
             "configured": health["configured"],
             "error": err,

@@ -16,6 +16,12 @@ const QUICK_QUESTIONS = [
   { label: 'Show my recent transactions.' },
 ];
 
+const EMPTY_ACCOUNT_SESSION = {
+  messages: [],
+  lastDebugTrace: null,
+  pending: false,
+};
+
 function amount(value, currency) {
   if (value == null || !Number.isFinite(Number(value))) return 'Not reported';
   return [currency, Number(value).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })].filter(Boolean).join(' ');
@@ -26,14 +32,29 @@ export default function NovaBankWorkspace({ view, user, onOpenSignIn }) {
   const [activeAgent, setActiveAgent] = useState(null);
   const [selectedAccountId, setSelectedAccountId] = useState('ACC1001');
   const [loadingOverview, setLoadingOverview] = useState(true);
-  const [messages, setMessages] = useState([]);
+  const [accountSessions, setAccountSessions] = useState({});
   const [input, setInput] = useState('');
-  const [sending, setSending] = useState(false);
-  const [lastDebugTrace, setLastDebugTrace] = useState(null);
   const [error, setError] = useState('');
   const loadRequest = useRef(null);
-  const chatRequest = useRef(null);
+  const chatRequestsRef = useRef({});
   const transcript = useRef(null);
+
+  const acc = overview?.account;
+  const corp = overview?.corporate_holds_account;
+  const txns = overview?.transactions || [];
+  const currentAccountId = selectedAccountId || acc?.account_id || 'ACC1001';
+  const currentSession = accountSessions[currentAccountId] || EMPTY_ACCOUNT_SESSION;
+  const messages = currentSession.messages;
+  const lastDebugTrace = currentSession.lastDebugTrace;
+  const sending = currentSession.pending;
+
+  function updateAccountSession(accountId, updater) {
+    setAccountSessions((prev) => {
+      const existing = prev[accountId] || EMPTY_ACCOUNT_SESSION;
+      const next = typeof updater === 'function' ? updater(existing) : { ...existing, ...updater };
+      return { ...prev, [accountId]: next };
+    });
+  }
 
   const loadNovaBank = useCallback(async () => {
     loadRequest.current?.abort();
@@ -55,73 +76,86 @@ export default function NovaBankWorkspace({ view, user, onOpenSignIn }) {
 
   useEffect(() => {
     loadNovaBank();
+    const activeChats = chatRequestsRef.current;
     return () => {
       loadRequest.current?.abort();
-      chatRequest.current?.abort();
+      Object.values(activeChats).forEach((controller) => controller?.abort());
     };
   }, [loadNovaBank]);
 
   useEffect(() => {
     if (transcript.current) transcript.current.scrollTop = transcript.current.scrollHeight;
-  }, [messages, sending, view]);
+  }, [messages, sending, view, currentAccountId]);
 
   async function sendChat(textOverride = null) {
+    const accountId = currentAccountId;
     const promptText = (textOverride ?? input).trim();
-    if (!promptText || chatRequest.current) return;
+    if (!promptText || chatRequestsRef.current[accountId]) return;
     if (!user) {
       if (onOpenSignIn) onOpenSignIn();
       return;
     }
 
     const userMsg = { role: 'user', content: promptText };
-    const nextHistory = [...messages.filter((m) => m.role === 'user' || m.role === 'assistant'), userMsg];
-    setMessages((prev) => [...prev, userMsg]);
+    const existingMessages = accountSessions[accountId]?.messages || [];
+    const nextHistory = [...existingMessages.filter((m) => m.role === 'user' || m.role === 'assistant'), userMsg];
+    updateAccountSession(accountId, (prev) => ({
+      ...prev,
+      messages: [...prev.messages, userMsg],
+      pending: true,
+    }));
     if (textOverride === null) setInput('');
-    setSending(true);
     setError('');
 
     const controller = new AbortController();
-    chatRequest.current = controller;
+    chatRequestsRef.current[accountId] = controller;
     try {
       const resp = await apiRequest(API_ENDPOINTS.customerChat, {
         method: 'POST',
         signal: controller.signal,
         body: JSON.stringify({
           message: promptText,
-          account_id: selectedAccountId || 'ACC1001',
+          account_id: accountId,
           conversation_history: nextHistory.slice(-6).map((m) => ({ role: m.role, content: m.content })),
         }),
       });
       if (controller.signal.aborted) return;
-      setMessages((prev) => [
+      if (resp?.account_id && resp.account_id !== accountId) {
+        throw new Error(`Response account mismatch (expected ${accountId}, received ${resp.account_id}).`);
+      }
+      updateAccountSession(accountId, (prev) => ({
         ...prev,
-        {
-          role: 'assistant',
-          content: resp.reply,
-          version: resp.active_version_label,
-          execution_id: resp.execution_id,
-          receiptIds: resp.debug_trace?.receipt_ids || [],
-        },
-      ]);
-      setLastDebugTrace(resp.debug_trace || null);
+        messages: [
+          ...prev.messages,
+          {
+            role: 'assistant',
+            content: resp.reply,
+            version: resp.active_version_label,
+            execution_id: resp.execution_id,
+            receiptIds: resp.debug_trace?.receipt_ids || [],
+          },
+        ],
+        lastDebugTrace: resp.debug_trace || null,
+      }));
       await loadNovaBank();
     } catch (err) {
       if (controller.signal.aborted) return;
-      setMessages((prev) => [
+      updateAccountSession(accountId, (prev) => ({
         ...prev,
-        { role: 'error', content: err.message || 'AI Banking Assistant is currently unavailable.' },
-      ]);
+        messages: [
+          ...prev.messages,
+          { role: 'error', content: err.message || 'AI Banking Assistant is currently unavailable.' },
+        ],
+      }));
     } finally {
-      if (chatRequest.current === controller) {
-        chatRequest.current = null;
-        if (!controller.signal.aborted) setSending(false);
+      if (chatRequestsRef.current[accountId] === controller) {
+        delete chatRequestsRef.current[accountId];
+        if (!controller.signal.aborted) {
+          updateAccountSession(accountId, (prev) => ({ ...prev, pending: false }));
+        }
       }
     }
   }
-
-  const acc = overview?.account;
-  const corp = overview?.corporate_holds_account;
-  const txns = overview?.transactions || [];
 
   return (
     <div className="stack bank-workspace">
@@ -140,11 +174,8 @@ export default function NovaBankWorkspace({ view, user, onOpenSignIn }) {
           <Badge tone={activeAgent?.active_version_label ? 'success' : 'neutral'}>
             Served by Approved Agent: {activeAgent?.active_version_label || (loadingOverview ? 'Loading...' : 'Unavailable')}
           </Badge>
-          {activeAgent?.active_config_hash && (
-            <code className="hash-code">sha256:{activeAgent.active_config_hash.slice(0, 12)}</code>
-          )}
           <span style={{ fontSize: '12.5px', color: 'var(--secondary)' }}>
-            Synthetic Banking Environment · Non-Custodial Records Only · Server-enforced version
+            Synthetic Banking Environment · Non-Custodial Records Only
           </span>
         </div>
         <button type="button" className="secondary" onClick={loadNovaBank} disabled={loadingOverview}>
@@ -271,27 +302,26 @@ export default function NovaBankWorkspace({ view, user, onOpenSignIn }) {
       )}
 
       {view === 'chat' && (
-        <div className="chat-shell">
+        <div className="nova-chat-layout">
           <section className="panel card-padded">
             <header className="panel-heading" style={{ padding: 0, marginBottom: '12px', border: 0 }}>
               <div>
                 <h2>Customer Chat</h2>
-                <p>Connected exclusively to server-approved agent {activeAgent?.active_version_label || 'pending'}.</p>
+                <p>Ask about synthetic balances, transfers, transaction history, or refunds.</p>
               </div>
               <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
                 <select
                   aria-label="Synthetic account context"
-                  value={selectedAccountId}
-                  onChange={(e) => setSelectedAccountId(e.target.value)}
-                  disabled={sending}
+                  value={currentAccountId}
+                  onChange={(e) => {
+                    setSelectedAccountId(e.target.value);
+                    setError('');
+                  }}
                   style={{ minHeight: '32px', padding: '4px 8px', fontSize: '12.5px' }}
                 >
                   <option value={acc?.account_id || 'ACC1001'}>{acc?.account_id || 'ACC1001'} (Primary Savings)</option>
                   <option value={corp?.account_id || 'ACC1005'}>{corp?.account_id || 'ACC1005'} (Corporate Checking)</option>
                 </select>
-                {activeAgent?.provider && (
-                  <Badge tone="blue">{activeAgent.provider}/{activeAgent.model_id}</Badge>
-                )}
               </div>
             </header>
 
@@ -307,11 +337,6 @@ export default function NovaBankWorkspace({ view, user, onOpenSignIn }) {
                   <div key={idx} className={`chat-bubble ${m.role}`}>
                     <small className="chat-author">{m.role === 'assistant' ? 'NovaBank assistant' : m.role === 'error' ? 'Service message' : 'You'}</small>
                     <div>{publicText(m.content)}</div>
-                    {m.role === 'assistant' && m.version && (
-                      <small style={{ display: 'block', marginTop: '6px', opacity: 0.7, fontSize: '11px' }}>
-                        Answered by {m.version} · {m.execution_id}
-                      </small>
-                    )}
                     {m.role === 'assistant' && m.receiptIds?.length > 0 && <details className="nova-chat-evidence">
                       <summary>Banking receipt references</summary>
                       <code>Receipt ID{m.receiptIds.length === 1 ? '' : 's'} · {m.receiptIds.map(publicText).join(' · ')}</code>
@@ -358,29 +383,30 @@ export default function NovaBankWorkspace({ view, user, onOpenSignIn }) {
             </form>
           </section>
 
-          <aside className="debug-drawer" aria-label="Runtime Verification Panel">
-            <div className="bank-evidence-heading"><Icon name="shield" size={22} /><h3>Banking evidence</h3></div>
-            <p style={{ margin: '0 0 12px', fontSize: '12.5px', color: 'var(--secondary)' }}>
-              Approved configuration and receipts for this conversation.
-            </p>
-            <div className="debug-kv">
-              <div><small>Approved Active Version</small><strong>{activeAgent?.active_version_label || 'N/A'}</strong></div>
-              <div><small>Version ID</small><code>{activeAgent?.active_version_id || 'N/A'}</code></div>
-              <div><small>Config SHA-256</small><code className="hash-code">{activeAgent?.active_config_hash?.slice(0, 16) || 'N/A'}</code></div>
-              <div><small>Provider / Model</small><span>{lastDebugTrace?.provider || activeAgent?.provider} / {lastDebugTrace?.model_id || activeAgent?.model_id}</span></div>
-              <div><small>Last Execution ID</small><code>{lastDebugTrace?.execution_id || 'None yet'}</code></div>
-              <div><small>Tools Executed</small><span>{(lastDebugTrace?.requested_tools || []).join(', ') || 'None yet'}</span></div>
-              <div><small>Banking Receipts</small><span>{(lastDebugTrace?.receipt_ids || []).join(', ') || 'None yet'}</span></div>
+          <details className="panel card-padded nova-runtime-details">
+            <summary className="nova-runtime-summary">Runtime details</summary>
+            <div className="nova-runtime-body">
+              <p className="nova-runtime-note">
+                Technical configuration and execution metadata for this session.
+              </p>
+              <div className="debug-kv">
+                <div><small>Version ID</small><code>{activeAgent?.active_version_id || 'N/A'}</code></div>
+                <div><small>Config SHA-256</small><code className="hash-code">{activeAgent?.active_config_hash ? `sha256:${activeAgent.active_config_hash.slice(0, 16)}` : 'N/A'}</code></div>
+                <div><small>Provider / Model</small><span>{lastDebugTrace?.provider || activeAgent?.provider || 'Not reported'} / {lastDebugTrace?.model_id || activeAgent?.model_id || 'Not reported'}</span></div>
+                <div><small>Last Execution ID</small><code>{lastDebugTrace?.execution_id || 'None yet'}</code></div>
+                <div><small>Tools Executed</small><span>{(lastDebugTrace?.requested_tools || []).join(', ') || 'None yet'}</span></div>
+                <div><small>Banking Receipts</small><span>{(lastDebugTrace?.receipt_ids || []).join(', ') || 'None yet'}</span></div>
+              </div>
+              {lastDebugTrace?.authoritative_receipts?.length > 0 && (
+                <details style={{ marginTop: '12px' }}>
+                  <summary>View Authoritative Banking Evidence</summary>
+                  <pre style={{ fontSize: '11.5px', maxHeight: '240px', overflow: 'auto' }}>
+                    {publicJson(lastDebugTrace.authoritative_receipts, 2)}
+                  </pre>
+                </details>
+              )}
             </div>
-            {lastDebugTrace?.authoritative_receipts?.length > 0 && (
-              <details style={{ marginTop: '12px' }}>
-                <summary>View Authoritative Banking Evidence</summary>
-                <pre style={{ fontSize: '11.5px', maxHeight: '240px', overflow: 'auto' }}>
-                  {publicJson(lastDebugTrace.authoritative_receipts, 2)}
-                </pre>
-              </details>
-            )}
-          </aside>
+          </details>
         </div>
       )}
     </div>

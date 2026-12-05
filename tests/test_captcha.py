@@ -151,16 +151,29 @@ def test_rate_limiting_enforcement_on_register(client):
     assert blocked_resp.status_code == 429
     assert "too many requests" in blocked_resp.json()["detail"].lower()
 
-def test_unit_client_ip_extraction():
-    """Unit test verify client IP resolution priority."""
-    from unittest.mock import MagicMock
-    req = MagicMock()
-    req.headers = {"x-forwarded-for": "203.0.113.195, 10.0.0.1"}
-    assert get_client_ip(req) == "203.0.113.195"
+def test_unit_client_ip_extraction(monkeypatch):
+    """Unit test verify trusted CloudFront+ALB proxy header validation and anti-spoofing."""
+    from types import SimpleNamespace
 
-    req.headers = {"x-real-ip": "198.51.100.5"}
-    assert get_client_ip(req) == "198.51.100.5"
+    # Untrusted peer must ignore spoofed X-Forwarded-For / X-Real-IP headers
+    monkeypatch.setenv("TRUSTED_PROXY_HOSTS", "10.42.11.0/24,10.42.12.0/24")
+    untrusted_req = SimpleNamespace(
+        client=SimpleNamespace(host="198.51.100.99"),
+        headers={
+            "x-forwarded-for": "1.2.3.4",
+            "x-real-ip": "5.6.7.8",
+        },
+    )
+    assert get_client_ip(untrusted_req) == "198.51.100.99"
 
-    req.headers = {}
-    req.client.host = "192.168.1.100"
-    assert get_client_ip(req) == "192.168.1.100"
+    # Trusted Internal ALB peer strips trusted CloudFront VPC Origin ENI hop right-to-left
+    # and ignores attacker-prepended spoofed IPs.
+    cloudfront_alb_req = SimpleNamespace(
+        client=SimpleNamespace(host="10.42.11.80"),
+        headers={"x-forwarded-for": "1.2.3.4, 203.0.113.195, 10.42.11.55"},
+    )
+    assert get_client_ip(cloudfront_alb_req) == "203.0.113.195"
+
+    # Wildcard '*' must never enable unrestricted proxy header trust.
+    monkeypatch.setenv("TRUSTED_PROXY_HOSTS", "*")
+    assert get_client_ip(cloudfront_alb_req) == "10.42.11.80"

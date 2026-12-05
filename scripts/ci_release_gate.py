@@ -377,7 +377,11 @@ def main() -> int:
     parser.add_argument("--token", default="", help="Bearer token (or set AGENTSHIELD_API_TOKEN env var)")
     parser.add_argument("--config", required=True, type=Path)
     parser.add_argument("--mode", default="live_quick")
-    parser.add_argument("--environment", default="sandbox", choices=["sandbox", "staging", "production"])
+    parser.add_argument(
+        "--environment",
+        default=os.getenv("AGENT_DEFAULT_ENVIRONMENT", "sandbox"),
+        choices=["sandbox", "staging", "production"],
+    )
     parser.add_argument("--require-full-coverage", action="store_true")
     parser.add_argument("--promote", action="store_true")
     parser.add_argument("--async-deploy", action="store_true")

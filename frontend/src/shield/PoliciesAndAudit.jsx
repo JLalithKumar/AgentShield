@@ -76,7 +76,12 @@ export function ReleaseAuditView({ runs }) {
         if (requests.status === 'fulfilled') setDeploymentRequests(Array.isArray(requests.value) ? requests.value : []);
         if (deployments.status === 'fulfilled') {
           const items = Array.isArray(deployments.value) ? deployments.value : [];
-          setActiveDeployment(items.find(item => item.agent_id === 'banking-assistant' && item.environment === 'sandbox') || null);
+          setActiveDeployment(
+            items.find(item => item.agent_id === 'banking-assistant' && item.environment !== 'sandbox')
+            || items.find(item => item.agent_id === 'banking-assistant' && item.environment === 'sandbox')
+            || items.find(item => item.agent_id === 'banking-assistant')
+            || null
+          );
         }
         const failed = [[logs, 'audit events'], [requests, 'deployment requests'], [deployments, 'active deployments']]
           .filter(([result]) => result.status === 'rejected').map(([, label]) => label);

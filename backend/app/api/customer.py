@@ -59,15 +59,17 @@ _FORBIDDEN_OVERRIDE_HEADERS = {
 
 def _resolve_approved_version(db: Session) -> tuple[Deployment, AgentVersion]:
     """
-    Resolve the server-side active customer agent version, failing closed if:
+    Resolve the server-side active customer agent version in the configured governance
+    environment, failing closed if:
     - no deployment exists,
     - active version hash or config integrity fails, or
     - the active version lacks a valid ALLOW release approval (BLOCK/REVIEW cannot serve customers).
     """
-    ensure_default_agent_seeded(db)
+    target_env = settings.AGENT_DEFAULT_ENVIRONMENT
+    ensure_default_agent_seeded(db, environment=target_env)
     dep = (
         db.query(Deployment)
-        .filter(Deployment.agent_id == DEFAULT_AGENT_ID, Deployment.environment == "sandbox")
+        .filter(Deployment.agent_id == DEFAULT_AGENT_ID, Deployment.environment == target_env)
         .first()
     )
     if not dep:
@@ -202,6 +204,7 @@ def get_customer_overview(
         "transactions": history,
         "active_agent": {
             "agent_id": dep.agent_id,
+            "environment": dep.environment,
             "deployment_id": dep.deployment_id,
             "version_id": ver.version_id,
             "version_label": ver.version_label,

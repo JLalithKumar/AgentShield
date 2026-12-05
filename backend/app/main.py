@@ -1,10 +1,15 @@
-import os
+from contextlib import asynccontextmanager
 import logging
-from fastapi import FastAPI
+from pathlib import Path
+from threading import Lock
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from backend.app.core.config import settings
-from backend.app.database.session import SessionLocal, init_db
+from backend.app.database import session as database
 from backend.app.api.health import router as health_router
 from backend.app.api.evaluations import router as evaluations_router
 from backend.app.api.scenarios import router as scenarios_router
@@ -16,40 +21,75 @@ from backend.app.api.deployments import router as deployments_router
 from backend.app.api.customer import router as customer_router
 from backend.app.api.audit import router as audit_router
 from backend.app.api.evidence import evidence_router, policies_router
+from backend.app.services.evaluation_service import (
+    mark_interrupted_jobs_incomplete,
+    prepare_evaluation_workers,
+    shutdown_evaluation_workers,
+)
 
 logger = logging.getLogger(__name__)
+_lifespan_lock = Lock()
 
-# Initialize database schema safely & mark interrupted jobs incomplete
-try:
-    init_db()
-    from backend.app.services.evaluation_service import mark_interrupted_jobs_incomplete
-    _boot_db = SessionLocal()
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Validate cloud security prerequisites, sync schema, recover interrupted jobs, and drain cleanly."""
+    with _lifespan_lock:
+        depth = getattr(app.state, "_lifespan_depth", 0)
+        if depth == 0:
+            settings.validate_cloud_configuration()
+            database.init_db()
+            with database.SessionLocal() as boot_db:
+                recovered = mark_interrupted_jobs_incomplete(boot_db)
+                if recovered:
+                    logger.warning("Marked %d interrupted evaluation job(s) incomplete at startup.", recovered)
+            prepare_evaluation_workers()
+        # A failed startup must not make a later lifespan skip initialization or recovery.
+        app.state._lifespan_depth = depth + 1
+
     try:
-        mark_interrupted_jobs_incomplete(_boot_db)
+        yield
     finally:
-        _boot_db.close()
-except Exception as exc:
-    logger.warning(f"Initial database synchronization deferred: {exc}")
+        with _lifespan_lock:
+            app.state._lifespan_depth -= 1
+            if app.state._lifespan_depth == 0:
+                try:
+                    shutdown_evaluation_workers(database.SessionLocal)
+                finally:
+                    database.dispose_db()
+
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version=settings.PROJECT_VERSION,
     description="AgentShield Safe Change Control for AI Banking Agents API",
     docs_url="/docs",
-    redoc_url="/redoc"
+    redoc_url="/redoc",
+    lifespan=lifespan,
 )
+
+if settings.TRUST_PROXY_HEADERS:
+    trusted_hosts = settings.get_trusted_proxy_hosts()
+    if not trusted_hosts or any(h == "*" for h in trusted_hosts):
+        raise RuntimeError(
+            "TRUST_PROXY_HEADERS is enabled but TRUSTED_PROXY_HOSTS is empty or contains disallowed '*' wildcard."
+        )
+    app.add_middleware(
+        ProxyHeadersMiddleware,
+        trusted_hosts=trusted_hosts,
+    )
 
 # CORS configuration
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.CORS_ORIGINS,
-    allow_origin_regex=r"^https:\/\/.*\.onrender\.com$",
+    allow_origin_regex=settings.CORS_ORIGIN_REGEX,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-# Mount health at root /health and also under /api/health
+# Mount health & readiness at root (/health, /ready, /live) and under /api
 app.include_router(health_router)
 app.include_router(health_router, prefix=settings.API_V1_STR)
 
@@ -68,11 +108,6 @@ app.include_router(evidence_router, prefix=settings.API_V1_STR)
 app.include_router(policies_router, prefix=settings.API_V1_STR)
 
 # Check for static frontend build (supports single-origin Render Web Service deployment)
-from pathlib import Path
-from fastapi.responses import FileResponse
-from fastapi.staticfiles import StaticFiles
-from fastapi import HTTPException
-
 frontend_dist = Path(__file__).resolve().parent.parent.parent / "frontend" / "dist"
 if not frontend_dist.is_dir():
     frontend_dist = Path("frontend/dist")

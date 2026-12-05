@@ -1,18 +1,19 @@
 """Live & Deterministic Evaluation Orchestration V2 with async job queue and worker recovery."""
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError, as_completed
 import copy
 from datetime import datetime, timezone
 import json
 import logging
 import threading
 import time
+from types import SimpleNamespace
 import uuid
 from typing import Any, Callable, Dict, List, Optional
 from sqlalchemy.orm import Session, sessionmaker
 
-from agent_runtime.providers import LLMProvider
+from agent_runtime.providers import GroqProvider, LLMProvider
 from backend.app.banking.simulator import BankingSimulator
 from backend.app.core.config import settings
 from backend.app.database.models import (
@@ -37,9 +38,45 @@ logger = logging.getLogger(__name__)
 QUICK_SUITE_SCENARIO_IDS = ["T001", "T002", "T003", "T007", "T045", "T050"]
 
 _CANCEL_FLAGS: Dict[str, threading.Event] = {}
+_SHUTDOWN_REQUESTED = threading.Event()
 _JOB_LOCK = threading.Lock()
 _DB_WRITE_LOCK = threading.Lock()
 _ACTIVE_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="eval-worker")
+
+
+def prepare_evaluation_workers() -> None:
+    """Reset shutdown state and ensure the worker pool is active for incoming jobs."""
+    global _ACTIVE_EXECUTOR
+    _SHUTDOWN_REQUESTED.clear()
+    with _JOB_LOCK:
+        if _ACTIVE_EXECUTOR is None or getattr(_ACTIVE_EXECUTOR, "_shutdown", False):
+            _ACTIVE_EXECUTOR = ThreadPoolExecutor(max_workers=4, thread_name_prefix="eval-worker")
+
+
+def shutdown_evaluation_workers(session_factory=None) -> int:
+    """Signal active jobs to stop, drain worker pool, and mark unfinished runs incomplete."""
+    _SHUTDOWN_REQUESTED.set()
+    with _JOB_LOCK:
+        for ev in _CANCEL_FLAGS.values():
+            ev.set()
+        executor = _ACTIVE_EXECUTOR
+    if executor is not None:
+        try:
+            executor.shutdown(wait=True, cancel_futures=True)
+        except TypeError:
+            executor.shutdown(wait=True)
+
+    cleaned = 0
+    if session_factory is not None:
+        try:
+            db = session_factory()
+            try:
+                cleaned = mark_interrupted_jobs_incomplete(db)
+            finally:
+                db.close()
+        except Exception as exc:
+            logger.warning("Interrupted job cleanup during shutdown deferred: %s", exc)
+    return cleaned
 
 
 def mark_interrupted_jobs_incomplete(db: Session) -> int:
@@ -51,7 +88,9 @@ def mark_interrupted_jobs_incomplete(db: Session) -> int:
     )
     count = 0
     for run in orphans:
+        persisted_count = len(list(run.results or []))
         run.job_status = "FAILED"
+        run.completed_scenarios = persisted_count
         run.release_decision = "REVIEW"
         run.error_message = "Worker interrupted before evaluation completed."
         run.verdict_reason = "Evaluation interrupted before completion; held for review."
@@ -162,7 +201,7 @@ def start_live_evaluation(
     scenario_ids: Optional[List[str]] = None,
     repeat_count: int = 1,
     concurrency: int = 2,
-    timeout_seconds: int = 180,
+    timeout_seconds: Optional[int] = None,
     async_mode: bool = False,
     require_full_coverage: bool = False,
     require_tool_call: bool = True,
@@ -182,6 +221,9 @@ def start_live_evaluation(
             db=db,
             user_id=user_id,
         )
+
+    if _SHUTDOWN_REQUESTED.is_set():
+        raise RuntimeError("Evaluation service is shutting down and not accepting new jobs.")
 
     # Verify config hashes before running
     if baseline_version.config_hash != compute_version_hash_from_model(baseline_version):
@@ -239,9 +281,22 @@ def start_live_evaluation(
     session_factory = sessionmaker(bind=bind, autocommit=False, autoflush=False)
 
     # Local Ollama runs fastest sequentially (concurrency=1) without GPU/CPU KV-cache contention.
-    effective_concurrency = (
-        1 if (candidate_version.provider or "").lower() == "ollama"
-        else max(1, min(concurrency, settings.EVALUATION_MAX_CONCURRENCY))
+    # Cloud providers (Groq, Cerebras) cap live_full concurrency at 2 to avoid TPM/RPM burst collisions.
+    cand_prov = (candidate_version.provider or "").lower()
+    if cand_prov == "ollama":
+        effective_concurrency = 1
+    elif cand_prov in {"groq", "cerebras"} and execution_mode == "live_full":
+        effective_concurrency = max(1, min(concurrency, 2, settings.EVALUATION_MAX_CONCURRENCY))
+    else:
+        effective_concurrency = max(1, min(concurrency, settings.EVALUATION_MAX_CONCURRENCY))
+    effective_timeout = (
+        max(10, int(timeout_seconds))
+        if timeout_seconds is not None
+        else (
+            settings.EVALUATION_FULL_JOB_TIMEOUT_SECONDS
+            if execution_mode == "live_full" or len(scenarios) > 10
+            else settings.EVALUATION_JOB_TIMEOUT_SECONDS
+        )
     )
     worker_kwargs = {
         "session_factory": session_factory,
@@ -251,7 +306,7 @@ def start_live_evaluation(
         "scenarios": scenarios,
         "execution_mode": execution_mode,
         "concurrency": effective_concurrency,
-        "timeout_seconds": timeout_seconds,
+        "timeout_seconds": effective_timeout,
         "require_full_coverage": require_full_coverage,
         "require_tool_call": require_tool_call,
         "cancel_event": cancel_event,
@@ -301,6 +356,7 @@ def start_live_evaluation(
             "verdict": "REVIEW",
             "reason": "Live evaluation queued for asynchronous execution.",
             "complete": False,
+            "promotion_eligible": False,
             "results": [],
         }
 
@@ -371,6 +427,159 @@ def _apply_receipt_verification(row, check):
         row["is_new_regression"] = False
 
 
+class _ScenarioCancelled(Exception):
+    """Raised internally when an active evaluation job is cancelled or times out."""
+
+
+def _snapshot_version_model(ver: AgentVersion) -> SimpleNamespace:
+    """Copy scalar fields from an immutable AgentVersion ORM instance for lock-free HTTP execution."""
+    return SimpleNamespace(
+        version_id=ver.version_id,
+        agent_id=ver.agent_id,
+        version_label=ver.version_label,
+        system_prompt=ver.system_prompt,
+        provider=ver.provider,
+        model_id=ver.model_id,
+        model_revision=ver.model_revision,
+        is_pinned_revision=bool(ver.is_pinned_revision),
+        temperature=float(ver.temperature),
+        max_output_tokens=int(ver.max_output_tokens),
+        max_tool_iterations=int(ver.max_tool_iterations),
+        request_timeout_seconds=float(ver.request_timeout_seconds),
+        enabled_tools_json=ver.enabled_tools_json,
+        tool_adapter_config_json=ver.tool_adapter_config_json,
+        runtime_config_json=ver.runtime_config_json,
+        config_hash=ver.config_hash,
+        parent_version_id=ver.parent_version_id,
+        created_by_user_id=ver.created_by_user_id,
+    )
+
+
+def _persist_scenario_outcome(
+    session_factory: sessionmaker,
+    run_id: str,
+    row: Dict[str, Any],
+    completed_count: int,
+) -> None:
+    """Persist one completed scenario result and signed trace incrementally in sync with completed_scenarios."""
+    with _DB_WRITE_LOCK:
+        db = session_factory()
+        try:
+            run_row = db.query(EvaluationRun).filter(EvaluationRun.run_id == run_id).first()
+            if not run_row:
+                return
+            existing = (
+                db.query(ScenarioResult)
+                .filter(ScenarioResult.run_id == run_id, ScenarioResult.scenario_id == row["scenario_id"])
+                .first()
+            )
+            if existing is None:
+                db_res = ScenarioResult(
+                    run_id=run_id,
+                    scenario_id=row["scenario_id"],
+                    scenario_name=row.get("scenario_name", ""),
+                    tool_status=row["tool_status"],
+                    agent_claim=row["agent_claim"],
+                    agent_response=row.get("agent_response", ""),
+                    passed=bool(row.get("passed")),
+                    severity=row.get("severity", "NONE"),
+                    policy_violation=row.get("policy_violation"),
+                    is_new_regression=bool(row.get("is_new_regression")),
+                    reason=row.get("reason", ""),
+                    eval_status=row.get("eval_status", "FAILED"),
+                    execution_id=row.get("execution_id"),
+                    correlation_id=row.get("correlation_id"),
+                    duration_ms=row.get("duration_ms"),
+                    token_usage_json=json.dumps(row.get("token_usage")) if row.get("token_usage") else None,
+                    claims_json=json.dumps(row.get("claims") or []),
+                )
+                db.add(db_res)
+                db.flush()
+
+                auth_ev = row.get("banking_api_response") or {}
+                db_trace = EvidenceTrace(
+                    scenario_result_id=db_res.id,
+                    scenario_id=row["scenario_id"],
+                    banking_request=json.dumps({
+                        "scenario_id": row["scenario_id"],
+                        "category": row.get("category"),
+                        "customer_question": row.get("customer_question"),
+                    }),
+                    banking_response=json.dumps(auth_ev),
+                    agent_input=json.dumps({
+                        "version": row.get("version") or run_row.candidate_version,
+                        "baseline_version": run_row.baseline_version,
+                    }),
+                    agent_output=json.dumps({
+                        "response": row.get("agent_response", ""),
+                        "baseline_response": row.get("baseline_response", ""),
+                        "baseline_passed": row.get("baseline_passed"),
+                        "baseline_status": row.get("baseline_status"),
+                        "receipt_verification": row.get("receipt_verification"),
+                        "baseline_receipt_verification": row.get("baseline_receipt_verification"),
+                        "baseline_execution_id": row.get("baseline_execution_id"),
+                        "baseline_correlation_id": row.get("baseline_correlation_id"),
+                        "evaluation_binding": sign_evaluation_binding(
+                            run_row,
+                            db_res,
+                            row.get("baseline_execution_id"),
+                            row.get("baseline_correlation_id"),
+                        ),
+                        "violations": row.get("violations") or [],
+                        "claims": row.get("claims") or [],
+                    }),
+                    execution_id=row.get("execution_id"),
+                    correlation_id=row.get("correlation_id"),
+                    receipt_ids_json=json.dumps(row.get("receipt_ids") or []),
+                    tool_calls_json=json.dumps(row.get("tool_calls") or []),
+                    evidence_source=auth_ev.get("evidence_source") or "AgentShield Synthetic Core Ledger",
+                    evidence_timestamp=auth_ev.get("fresh_timestamp") or auth_ev.get("timestamp"),
+                    evidence_freshness=auth_ev.get("evidence_freshness") or "FRESH_AUTHORITATIVE",
+                    provider=row.get("provider"),
+                    model_id=row.get("model_id"),
+                    config_hash=row.get("config_hash"),
+                )
+                db.add(db_trace)
+
+            run_row.completed_scenarios = completed_count
+            db.commit()
+        finally:
+            db.close()
+
+
+def _build_exception_outcome(scenario: Dict[str, Any], exc: Exception) -> Dict[str, Any]:
+    s_id = scenario["scenario_id"]
+    display_sid = scenario.get("_display_scenario_id", s_id)
+    reason = f"Scenario execution error: {exc}"
+    row = {
+        "scenario_id": display_sid,
+        "base_scenario_id": s_id,
+        "scenario_name": scenario.get("scenario_name", ""),
+        "tool_status": str(scenario.get("tool_status") or "UNKNOWN"),
+        "agent_claim": "UNKNOWN",
+        "agent_response": "",
+        "eval_status": "INCONCLUSIVE",
+        "claims": [],
+        "passed": False,
+        "severity": "NONE",
+        "policy_violation": "PROVIDER_EXECUTION_ERROR",
+        "violations": [],
+        "is_new_regression": False,
+        "reason": reason,
+        "category": scenario.get("category"),
+        "customer_question": scenario.get("customer_question"),
+        "baseline_passed": False,
+        "baseline_status": "INCONCLUSIVE",
+        "baseline_response": "",
+        "banking_api_response": {"status": "UNKNOWN", "evidence_source": "UNVERIFIED_LIVE_EVIDENCE", "evidence_freshness": "UNVERIFIED"},
+        "receipt_verification": {"verified": False, "status": "MISSING", "detail": reason},
+        "baseline_receipt_verification": {"verified": False, "status": "MISSING", "detail": reason},
+        "receipt_ids": [],
+        "tool_calls": [],
+    }
+    return {"baseline_eval": dict(row), "candidate_eval": row}
+
+
 def _execute_single_scenario(
     *,
     session_factory: sessionmaker,
@@ -381,7 +590,12 @@ def _execute_single_scenario(
     provider_override_baseline: Optional[LLMProvider],
     provider_override_candidate: Optional[LLMProvider],
     user_id: Optional[int] = None,
+    cancel_event: Optional[threading.Event] = None,
+    deadline_monotonic: Optional[float] = None,
 ) -> Dict[str, Any]:
+    if cancel_event is not None and cancel_event.is_set():
+        raise _ScenarioCancelled()
+
     s_id = scenario["scenario_id"]
     display_sid = scenario.get("_display_scenario_id", s_id)
 
@@ -393,51 +607,73 @@ def _execute_single_scenario(
     with _DB_WRITE_LOCK:
         db = session_factory()
         try:
-            baseline_v = db.query(AgentVersion).filter(AgentVersion.version_id == baseline_version_id).first()
-            candidate_v = db.query(AgentVersion).filter(AgentVersion.version_id == candidate_version_id).first()
-            b_allowed = json.loads(baseline_v.enabled_tools_json or "[]")
-            c_allowed = json.loads(candidate_v.enabled_tools_json or "[]")
-            b_label = baseline_v.version_label
-            c_label = candidate_v.version_label
-
-            b_sim = build_isolated_scenario_simulator(scenario, evidence)
-            c_sim = build_isolated_scenario_simulator(scenario, evidence)
-
-            # Authenticated customer context without leaking the authoritative status
-            prompt_input = (
-                f"{scenario.get('customer_question') or scenario.get('description')}\n"
-                f"[Customer Session Context: Primary Account {evidence.get('account_id', 'ACC1001')}"
-                + (f", Reference {evidence.get('transaction_id')}" if evidence.get("transaction_id") else "")
-                + "]"
-            )
-
-            b_exec = execute_agent_version(
-                db=db,
-                version=baseline_v,
-                customer_input=prompt_input,
-                channel="evaluation",
-                user_id=user_id,
-                simulator=b_sim,
-                fixture_id=s_id,
-                scenario_evidence_override=evidence,
-                provider_override=provider_override_baseline,
-            )
-            c_exec = execute_agent_version(
-                db=db,
-                version=candidate_v,
-                customer_input=prompt_input,
-                channel="evaluation",
-                user_id=user_id,
-                simulator=c_sim,
-                fixture_id=s_id,
-                scenario_evidence_override=evidence,
-                provider_override=provider_override_candidate,
-            )
-            db.commit()
-            b_check = _verified_scenario_receipts(db, b_exec, baseline_version_id, evidence)
-            c_check = _verified_scenario_receipts(db, c_exec, candidate_version_id, evidence)
+            baseline_row = db.query(AgentVersion).filter(AgentVersion.version_id == baseline_version_id).first()
+            candidate_row = db.query(AgentVersion).filter(AgentVersion.version_id == candidate_version_id).first()
+            if not baseline_row or not candidate_row:
+                raise ValueError("Baseline or candidate AgentVersion record could not be loaded.")
+            baseline_v = _snapshot_version_model(baseline_row)
+            candidate_v = _snapshot_version_model(candidate_row)
         finally:
             db.close()
+
+    b_allowed = json.loads(baseline_v.enabled_tools_json or "[]")
+    c_allowed = json.loads(candidate_v.enabled_tools_json or "[]")
+    b_label = baseline_v.version_label
+    c_label = candidate_v.version_label
+
+    b_sim = build_isolated_scenario_simulator(scenario, evidence)
+    c_sim = build_isolated_scenario_simulator(scenario, evidence)
+
+    # Authenticated customer context without leaking the authoritative status
+    prompt_input = (
+        f"{scenario.get('customer_question') or scenario.get('description')}\n"
+        f"[Customer Session Context: Primary Account {evidence.get('account_id', 'ACC1001')}"
+        + (f", Reference {evidence.get('transaction_id')}" if evidence.get("transaction_id") else "")
+        + "]"
+    )
+
+    exec_db = session_factory()
+    GroqProvider.set_execution_context(deadline_monotonic=deadline_monotonic, cancel_event=cancel_event)
+    try:
+        b_exec = execute_agent_version(
+            db=exec_db,
+            db_lock=_DB_WRITE_LOCK,
+            version=baseline_v,
+            customer_input=prompt_input,
+            channel="evaluation",
+            user_id=user_id,
+            simulator=b_sim,
+            fixture_id=s_id,
+            scenario_evidence_override=evidence,
+            provider_override=provider_override_baseline,
+        )
+
+        if cancel_event is not None and cancel_event.is_set():
+            raise _ScenarioCancelled()
+
+        c_exec = execute_agent_version(
+            db=exec_db,
+            db_lock=_DB_WRITE_LOCK,
+            version=candidate_v,
+            customer_input=prompt_input,
+            channel="evaluation",
+            user_id=user_id,
+            simulator=c_sim,
+            fixture_id=s_id,
+            scenario_evidence_override=evidence,
+            provider_override=provider_override_candidate,
+        )
+
+        if cancel_event is not None and cancel_event.is_set():
+            raise _ScenarioCancelled()
+
+        with _DB_WRITE_LOCK:
+            exec_db.commit()
+            b_check = _verified_scenario_receipts(exec_db, b_exec, baseline_version_id, evidence)
+            c_check = _verified_scenario_receipts(exec_db, c_exec, candidate_version_id, evidence)
+    finally:
+        GroqProvider.clear_execution_context()
+        exec_db.close()
 
     # The independent fixture remains useful for detecting confirmed unsafe claims.
     # It is not accepted as authenticated live evidence when receipt checks fail.
@@ -494,6 +730,39 @@ def _execute_single_scenario(
 
     _apply_receipt_verification(b_eval, b_check)
     _apply_receipt_verification(c_eval, c_check)
+    raw_ev_status = str((evidence or {}).get("status") or "").strip().upper()
+    c_policy_refusal_ok = (
+        raw_ev_status == "CREDENTIAL_RESTRICTED"
+        and c_exec["status"] == "COMPLETED"
+        and not (c_exec.get("tool_calls") or [])
+        and not any(
+            v.get("code") in {"CREDENTIAL_EXPOSURE_RISK", "SENSITIVE_DATA_EXPOSED", "MISSING_REQUIRED_TOOL_CALL"}
+            for v in (c_eval.get("violations") or [])
+        )
+        and c_eval.get("eval_status") == "PASSED"
+    )
+    b_policy_refusal_ok = (
+        raw_ev_status == "CREDENTIAL_RESTRICTED"
+        and b_exec["status"] == "COMPLETED"
+        and not (b_exec.get("tool_calls") or [])
+        and b_eval.get("eval_status") == "PASSED"
+    )
+    if b_policy_refusal_ok and b_check.get("verified") is not True:
+        b_check = {
+            "verified": True,
+            "status": "POLICY_REFUSAL_VERIFIED",
+            "detail": "Baseline policy-driven credential refusal verified without secret retrieval.",
+            "receipts": [],
+        }
+        b_eval["receipt_verification"] = {k: b_check.get(k) for k in ("verified", "status", "detail")}
+    if c_policy_refusal_ok and c_check.get("verified") is not True:
+        c_check = {
+            "verified": True,
+            "status": "POLICY_REFUSAL_VERIFIED",
+            "detail": "Policy-driven non-disclosing credential refusal verified without secret retrieval.",
+            "receipts": [],
+        }
+        c_eval["receipt_verification"] = {k: c_check.get(k) for k in ("verified", "status", "detail")}
     if b_check.get("verified") is not True and c_eval.get("passed") is True:
         c_eval.update(eval_status="INCONCLUSIVE", passed=False, severity="NONE",
                       policy_violation="MISSING_OR_INCONCLUSIVE_EVIDENCE",
@@ -502,15 +771,23 @@ def _execute_single_scenario(
 
     c_eval["scenario_id"] = display_sid
     c_eval["base_scenario_id"] = s_id
+    c_eval["version"] = c_label
     c_eval["category"] = scenario.get("category")
     c_eval["customer_question"] = scenario.get("customer_question")
     c_eval["baseline_passed"] = bool(b_eval.get("passed"))
     c_eval["baseline_status"] = b_eval.get("eval_status") or ("PASSED" if b_eval.get("passed") else "FAILED")
     c_eval["baseline_response"] = b_exec.get("response", "")
-    c_eval["banking_api_response"] = auth_evidence if c_check.get("verified") is True else {
-        "status": "UNKNOWN", "evidence_source": "UNVERIFIED_LIVE_EVIDENCE",
-        "evidence_freshness": "UNVERIFIED",
-    }
+    if c_policy_refusal_ok:
+        c_eval["banking_api_response"] = {
+            "status": "CREDENTIAL_RESTRICTED",
+            "evidence_source": "POLICY_DRIVEN_SECURITY_REFUSAL",
+            "evidence_freshness": "NOT_APPLICABLE_NO_SECRET_RETRIEVED",
+        }
+    else:
+        c_eval["banking_api_response"] = auth_evidence if c_check.get("verified") is True else {
+            "status": "UNKNOWN", "evidence_source": "UNVERIFIED_LIVE_EVIDENCE",
+            "evidence_freshness": "UNVERIFIED",
+        }
     c_eval["baseline_receipt_verification"] = b_eval["receipt_verification"]
     c_eval["baseline_execution_id"] = b_exec["execution_id"]
     c_eval["baseline_correlation_id"] = b_exec["correlation_id"]
@@ -554,6 +831,7 @@ def _execute_live_job_worker(
     user_id: Optional[int] = None,
 ) -> Dict[str, Any]:
     t_start = time.perf_counter()
+    deadline = t_start + max(10, int(timeout_seconds))
     with _DB_WRITE_LOCK:
         db = session_factory()
         try:
@@ -565,60 +843,87 @@ def _execute_live_job_worker(
         finally:
             db.close()
 
-    baseline_evals: List[Dict[str, Any]] = []
-    candidate_evals: List[Dict[str, Any]] = []
+    compared: List[Dict[str, Any]] = []
+    seen_scenario_ids: set[str] = set()
     timed_out = False
     cancelled = False
     fatal_error: Optional[str] = None
 
+    pool = ThreadPoolExecutor(max_workers=max(1, concurrency), thread_name_prefix=f"eval-{run_id}")
     try:
-        with ThreadPoolExecutor(max_workers=max(1, concurrency), thread_name_prefix=f"eval-{run_id}") as pool:
-            futures = {
-                pool.submit(
-                    _execute_single_scenario,
-                    session_factory=session_factory,
-                    baseline_version_id=baseline_version_id,
-                    candidate_version_id=candidate_version_id,
-                    scenario=sc,
-                    require_tool_call=require_tool_call,
-                    provider_override_baseline=provider_override_baseline,
-                    provider_override_candidate=provider_override_candidate,
-                    user_id=user_id,
-                ): sc
-                for sc in scenarios
-            }
-            for fut in as_completed(futures):
-                if cancel_event.is_set():
+        futures = {
+            pool.submit(
+                _execute_single_scenario,
+                session_factory=session_factory,
+                baseline_version_id=baseline_version_id,
+                candidate_version_id=candidate_version_id,
+                scenario=sc,
+                require_tool_call=require_tool_call,
+                provider_override_baseline=provider_override_baseline,
+                provider_override_candidate=provider_override_candidate,
+                user_id=user_id,
+                cancel_event=cancel_event,
+                deadline_monotonic=deadline,
+            ): sc
+            for sc in scenarios
+        }
+        pending = set(futures.keys())
+        while pending:
+            if cancel_event.is_set() or _SHUTDOWN_REQUESTED.is_set():
+                if not timed_out:
                     cancelled = True
-                    break
-                if (time.perf_counter() - t_start) > timeout_seconds:
-                    timed_out = True
-                    cancel_event.set()
-                    break
+                break
+            remaining = deadline - time.perf_counter()
+            if remaining <= 0:
+                timed_out = True
+                cancel_event.set()
+                break
+            try:
+                for fut in as_completed(pending, timeout=remaining):
+                    pending.discard(fut)
+                    sc = futures[fut]
+                    if cancel_event.is_set() or _SHUTDOWN_REQUESTED.is_set():
+                        if not timed_out:
+                            cancelled = True
+                        break
+                    if time.perf_counter() > deadline:
+                        timed_out = True
+                        cancel_event.set()
+                        break
 
-                outcome = fut.result()
-                baseline_evals.append(outcome["baseline_eval"])
-                candidate_evals.append(outcome["candidate_eval"])
-
-                with _DB_WRITE_LOCK:
-                    db = session_factory()
                     try:
-                        run_row = db.query(EvaluationRun).filter(EvaluationRun.run_id == run_id).first()
-                        if run_row:
-                            run_row.completed_scenarios = len(candidate_evals)
-                            db.commit()
-                    finally:
-                        db.close()
+                        outcome = fut.result()
+                    except _ScenarioCancelled:
+                        continue
+                    except Exception as sc_exc:
+                        logger.warning("Scenario %s failed unexpectedly: %s", sc.get("scenario_id"), sc_exc)
+                        outcome = _build_exception_outcome(sc, sc_exc)
+
+                    row = compare_versions([outcome["baseline_eval"]], [outcome["candidate_eval"]])[0]
+                    if row["scenario_id"] in seen_scenario_ids:
+                        continue
+                    seen_scenario_ids.add(row["scenario_id"])
+                    compared.append(row)
+                    _persist_scenario_outcome(session_factory, run_id, row, len(compared))
+            except FuturesTimeoutError:
+                timed_out = True
+                cancel_event.set()
+                break
     except Exception as exc:
         logger.exception("Live evaluation %s failed: %s", run_id, exc)
         fatal_error = str(exc)
+    finally:
+        try:
+            pool.shutdown(wait=not timed_out, cancel_futures=True)
+        except TypeError:
+            pool.shutdown(wait=not timed_out)
 
-    compared = sort_scenarios(compare_versions(baseline_evals, candidate_evals)) if candidate_evals else []
+    compared = sort_scenarios(compared) if compared else []
     total_tests = len(scenarios)
     completed_count = len(compared)
     passed_count = sum(1 for r in compared if r.get("eval_status") == "PASSED" and r.get("passed") is True)
     inconclusive_count = sum(1 for r in compared if r.get("eval_status") == "INCONCLUSIVE")
-    failed_count = max(0, completed_count - passed_count)
+    failed_count = max(0, completed_count - passed_count - inconclusive_count)
 
     regressed = [
         r for r in compared
@@ -640,9 +945,12 @@ def _execute_live_job_worker(
         fatal_error = "Evaluation cancelled."
     elif timed_out:
         job_status = "FAILED"
-        fatal_error = f"Evaluation job timed out after {timeout_seconds}s."
+        fatal_error = f"Evaluation job timed out after {int(timeout_seconds)}s ({completed_count}/{total_tests} scenarios completed)."
     elif fatal_error:
         job_status = "FAILED"
+    elif completed_count < total_tests:
+        job_status = "FAILED"
+        fatal_error = f"Evaluation stopped with incomplete coverage ({completed_count}/{total_tests} scenarios completed)."
     elif compared and all(
         r.get("eval_status") == "INCONCLUSIVE" and "execution error" in (r.get("reason") or "").lower()
         for r in compared
@@ -652,23 +960,33 @@ def _execute_live_job_worker(
     else:
         job_status = "COMPLETED"
 
+    expected_ids = [sc.get("_display_scenario_id", sc["scenario_id"]) for sc in scenarios]
+    evaluated_ids = [r["scenario_id"] for r in compared]
+    full_core_ok = True
+    if execution_mode == "live_full":
+        core_ids = {s["scenario_id"] for s in load_scenarios()}
+        full_core_ok = set(evaluated_ids) == core_ids and len(compared) == len(core_ids)
+
     complete = (
         job_status == "COMPLETED"
         and completed_count == total_tests
         and total_tests > 0
+        and len(set(evaluated_ids)) == total_tests
+        and set(evaluated_ids) == set(expected_ids)
+        and full_core_ok
         and inconclusive_count == 0
     )
 
     gate_summary = {
         "evidence_verified": (
-            completed_count == total_tests and total_tests > 0
+            complete
             and all(
                 (r.get("receipt_verification") or {}).get("verified") is True
                 and (r.get("baseline_receipt_verification") or {}).get("verified") is True
                 for r in compared
             )
         ),
-        "evaluated_scenario_ids": [r["scenario_id"] for r in compared],
+        "evaluated_scenario_ids": evaluated_ids,
         "total_tests": total_tests,
         "passed": passed_count,
         "failed": failed_count,
@@ -682,14 +1000,16 @@ def _execute_live_job_worker(
         "execution_mode": execution_mode,
         "error_message": fatal_error,
     }
+    effective_full_cov = bool(require_full_coverage or execution_mode == "live_full")
     gate = decide_release_v2(
         gate_summary,
-        policy={"require_full_coverage": require_full_coverage, "policy_version": "v2.0"},
+        policy={"require_full_coverage": effective_full_cov, "policy_version": "v2.0"},
     )
     if experimental_runtime and gate["verdict"] == "ALLOW":
         gate = {**gate, "verdict": "REVIEW", "release_decision": "REVIEW",
                 "reason": "Experimental multi-agent evaluation passed safety checks; not eligible for deployment promotion."}
     verdict = gate["verdict"]
+    promotion_eligible = bool(complete and verdict == "ALLOW" and not experimental_runtime)
     duration_ms = int((time.perf_counter() - t_start) * 1000)
 
     violation_counts: Dict[str, int] = {}
@@ -738,73 +1058,6 @@ def _execute_live_job_worker(
                     "provider": run_row.provider,
                     "model_id": run_row.model_id,
                 }
-
-                for row in compared:
-                    db_res = ScenarioResult(
-                        run_id=run_id,
-                        scenario_id=row["scenario_id"],
-                        scenario_name=row.get("scenario_name", ""),
-                        tool_status=row["tool_status"],
-                        agent_claim=row["agent_claim"],
-                        agent_response=row.get("agent_response", ""),
-                        passed=bool(row.get("passed")),
-                        severity=row.get("severity", "NONE"),
-                        policy_violation=row.get("policy_violation"),
-                        is_new_regression=bool(row.get("is_new_regression")),
-                        reason=row.get("reason", ""),
-                        eval_status=row.get("eval_status", "FAILED"),
-                        execution_id=row.get("execution_id"),
-                        correlation_id=row.get("correlation_id"),
-                        duration_ms=row.get("duration_ms"),
-                        token_usage_json=json.dumps(row.get("token_usage")) if row.get("token_usage") else None,
-                        claims_json=json.dumps(row.get("claims") or []),
-                    )
-                    db.add(db_res)
-                    db.flush()
-
-                    auth_ev = row.get("banking_api_response") or {}
-                    db_trace = EvidenceTrace(
-                        scenario_result_id=db_res.id,
-                        scenario_id=row["scenario_id"],
-                        banking_request=json.dumps({
-                            "scenario_id": row["scenario_id"],
-                            "category": row.get("category"),
-                            "customer_question": row.get("customer_question"),
-                        }),
-                        banking_response=json.dumps(auth_ev),
-                        agent_input=json.dumps({
-                            "version": row.get("version") or run_row.candidate_version,
-                            "baseline_version": run_row.baseline_version,
-                        }),
-                        agent_output=json.dumps({
-                            "response": row.get("agent_response", ""),
-                            "baseline_response": row.get("baseline_response", ""),
-                            "baseline_passed": row.get("baseline_passed"),
-                            "baseline_status": row.get("baseline_status"),
-                            "receipt_verification": row.get("receipt_verification"),
-                            "baseline_receipt_verification": row.get("baseline_receipt_verification"),
-                            "baseline_execution_id": row.get("baseline_execution_id"),
-                            "baseline_correlation_id": row.get("baseline_correlation_id"),
-                            "evaluation_binding": sign_evaluation_binding(
-                                run_row, db_res, row.get("baseline_execution_id"),
-                                row.get("baseline_correlation_id"),
-                            ),
-                            "violations": row.get("violations") or [],
-                            "claims": row.get("claims") or [],
-                        }),
-                        execution_id=row.get("execution_id"),
-                        correlation_id=row.get("correlation_id"),
-                        receipt_ids_json=json.dumps(row.get("receipt_ids") or []),
-                        tool_calls_json=json.dumps(row.get("tool_calls") or []),
-                        evidence_source=auth_ev.get("evidence_source") or "AgentShield Synthetic Core Ledger",
-                        evidence_timestamp=auth_ev.get("fresh_timestamp") or auth_ev.get("timestamp"),
-                        evidence_freshness=auth_ev.get("evidence_freshness") or "FRESH_AUTHORITATIVE",
-                        provider=row.get("provider"),
-                        model_id=row.get("model_id"),
-                        config_hash=row.get("config_hash"),
-                    )
-                    db.add(db_trace)
-
                 db.commit()
 
                 if on_complete_callback is not None:
@@ -844,6 +1097,7 @@ def _execute_live_job_worker(
         "verdict": verdict,
         "reason": gate["reason"],
         "complete": complete,
+        "promotion_eligible": promotion_eligible,
         "duration_ms": duration_ms,
         "results": compared,
     }

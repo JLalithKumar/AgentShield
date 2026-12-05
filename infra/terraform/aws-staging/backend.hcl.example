@@ -1,0 +1,8 @@
+# Copy to backend.hcl (ignored by git/Docker) and supply a pre-created encrypted S3 state bucket:
+#   terraform init -backend-config=backend.hcl -migrate-state
+# Ensure the S3 state bucket has Block Public Access enabled, Bucket Versioning enabled, and KMS/SSE-S3 encryption enabled.
+bucket       = "replace-with-your-encrypted-tfstate-bucket"
+key          = "agentshield/aws-staging/terraform.tfstate"
+region       = "ap-south-1"
+encrypt      = true
+use_lockfile = true

@@ -33,7 +33,7 @@ class AgentCreateRequest(BaseModel):
 class AgentVersionCreateRequest(BaseModel):
     version_label: str = Field(..., min_length=1, max_length=64)
     system_prompt: str = Field(..., min_length=10, max_length=8000)
-    provider: Literal["ollama", "groq"] = "ollama"
+    provider: Literal["ollama", "groq", "cerebras"] = "ollama"
     model_id: str = Field(..., min_length=1, max_length=120)
     model_revision: Optional[str] = Field(default=None, max_length=120)
     is_pinned_revision: bool = False
@@ -106,7 +106,7 @@ class PlaygroundRequest(BaseModel):
 
 class ExperimentSeedRequest(BaseModel):
     experiment_type: Literal["prompt_regression", "stale_tool_adapter", "corrected"]
-    provider: Literal["ollama", "groq"] = "ollama"
+    provider: Literal["ollama", "groq", "cerebras"] = "ollama"
     model_id: Optional[str] = None
     version_label: Optional[str] = None
 
@@ -121,7 +121,7 @@ class LiveEvaluationRequest(BaseModel):
     scenario_ids: Optional[List[str]] = None
     repeat_count: int = Field(default=1, ge=1, le=5)
     concurrency: int = Field(default=2, ge=1, le=4)
-    timeout_seconds: int = Field(default=180, ge=10, le=600)
+    timeout_seconds: Optional[int] = Field(default=None, ge=10, le=1800)
     async_mode: bool = False
     require_full_coverage: bool = False
     require_tool_call: bool = True
@@ -130,19 +130,19 @@ class LiveEvaluationRequest(BaseModel):
 class DeploymentCreateRequest(BaseModel):
     agent_id: str = Field(default="banking-assistant")
     candidate_version_id: str
-    environment: Literal["sandbox", "staging", "production"] = "sandbox"
+    environment: Optional[Literal["sandbox", "staging", "production"]] = None
     execution_mode: Literal["live_quick", "live_full", "live_single"] = "live_quick"
     scenario_ids: Optional[List[str]] = None
     require_full_coverage: bool = False
     async_mode: bool = False
     concurrency: int = Field(default=2, ge=1, le=4)
-    timeout_seconds: int = Field(default=180, ge=10, le=600)
+    timeout_seconds: Optional[int] = Field(default=None, ge=10, le=1800)
 
 
 class RollbackRequest(BaseModel):
     target_version_id: str
     reason: str = Field(..., min_length=5, max_length=500)
-    environment: Literal["sandbox", "staging", "production"] = "sandbox"
+    environment: Optional[Literal["sandbox", "staging", "production"]] = None
 
 
 class CustomerConversationTurn(BaseModel):

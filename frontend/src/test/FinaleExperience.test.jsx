@@ -9,13 +9,14 @@ import TraceExplorer from '../TraceExplorer';
 import HeroScene from '../components/scenes/HeroScene';
 import Homepage from '../Homepage';
 import ScenarioLibrary from '../ScenarioLibrary';
-import { SCENARIOS } from '../demoResults';
+import { SCENARIOS } from '../scenarioCatalog';
 
 afterEach(() => {
   cleanup();
   window.history.replaceState({}, '', '/');
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 const scenario = {
@@ -165,12 +166,11 @@ describe('Grand Finale interaction regressions', () => {
       else if (path.endsWith('/RUN-progress/results')) body = { evaluation_id: run.run_id, results: run.results };
       return { ok: true, headers: new Headers({ 'content-type': 'application/json' }), json: async () => body };
     }));
-    render(<EvaluationConsole candidate="v1.1" onRunComplete={onRunComplete} navigate={() => {}} />);
-    await user.click(screen.getByRole('tab', { name: 'Live Agent Evaluation (LLM + Tools)' }));
+    render(<EvaluationConsole onRunComplete={onRunComplete} navigate={() => {}} />);
     await screen.findAllByRole('option', { name: /v2/ });
-    await user.selectOptions(screen.getByLabelText('Live Evaluation Suite'), 'live_single');
+    await user.selectOptions(screen.getByLabelText('Live Evaluation Scope'), 'live_single');
     await user.click(screen.getByRole('button', { name: 'Run Live Evaluation' }));
-    expect(await screen.findByText('1 / 1 scenarios', {}, { timeout: 5000 })).toBeVisible();
+    expect(await screen.findByText(/1 \/ 1 scenarios \(100%\)/, {}, { timeout: 5000 })).toBeVisible();
     expect(screen.getByRole('progressbar', { name: 'Evaluation scenarios completed' })).toHaveAttribute('value', '1');
     expect(onRunComplete).toHaveBeenCalledWith(expect.objectContaining({ completed_scenarios: 1, release_decision: 'REVIEW' }));
   }, 10000);
@@ -223,16 +223,14 @@ describe('Grand Finale interaction regressions', () => {
     expect(document.title).toBe('Evaluation Console | AgentShield');
   });
 
-  it('uses dynamic scenario counts and subset policy copy without demo policy wording in EvaluationConsole', async () => {
-    const user = userEvent.setup();
+  it('uses dynamic scenario counts and subset policy copy without demo policy wording in EvaluationConsole', () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 503, json: async () => ({}) })));
-    render(<EvaluationConsole candidate="v1.1" onRunComplete={vi.fn()} navigate={vi.fn()} />);
+    render(<EvaluationConsole onRunComplete={vi.fn()} navigate={vi.fn()} />);
 
-    expect(screen.getByRole('tab', { name: `Deterministic Suite (${SCENARIOS.length})` })).toBeInTheDocument();
-    await user.click(screen.getByRole('tab', { name: 'Live Agent Evaluation (LLM + Tools)' }));
-
-    expect(screen.getByRole('option', { name: 'Quick Sandbox Suite (6 risk scenarios — subset policy)' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: `Full Banking Suite (${SCENARIOS.length} scenarios)` })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /deterministic suite/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Targeted evaluation — 1 scenario (T002)' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Quick safety evaluation — 6 scenarios (subset policy)' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: `Full release evaluation — ${SCENARIOS.length} core scenarios` })).toBeInTheDocument();
     expect(screen.queryByText(/demo policy/i)).not.toBeInTheDocument();
   });
 
@@ -264,6 +262,7 @@ describe('Grand Finale interaction regressions', () => {
     });
     vi.stubGlobal('fetch', fetchMock);
 
+    vi.stubEnv('VITE_ENABLE_SAMPLE_PREVIEWS', 'true');
     render(<ScenarioLibrary filters={{ query: '', status: 'ALL', category: 'ALL', severity: 'ALL', id: 'T002' }} update={vi.fn()} onExplore={vi.fn()} />);
 
     expect(screen.getByRole('tab', { name: `Core Runtime Suite (${SCENARIOS.length})` })).toHaveAttribute('aria-selected', 'true');
@@ -289,7 +288,7 @@ describe('Grand Finale interaction regressions', () => {
     expect(screen.getByRole('region', { name: 'Selected timeline step details' })).toHaveTextContent(/step 2: evidence verification service/i);
   });
 
-  it('operates the interactive LiveTaskDeck, ReleaseStory stages, and AnimatedBentoGrid controls on Homepage', async () => {
+  it('operates the single ReleaseStory interactive walkthrough and workspace shortcuts on Homepage', async () => {
     const user = userEvent.setup();
     const onOpenConsole = vi.fn();
     const onOpenStudio = vi.fn();
@@ -308,27 +307,22 @@ describe('Grand Finale interaction regressions', () => {
       />
     );
 
-    const deckQueue = screen.getByRole('tablist', { name: 'Agent change-control tasks' });
-    await user.click(within(deckQueue).getByRole('tab', { name: /Bind candidate prompt and banking tools/i }));
-    const deckInspector = screen.getByRole('region', { name: 'Active change-control task inspector' });
-    expect(within(deckInspector).getByText(/STEP 1 OF 3/i)).toBeInTheDocument();
-
-    await user.click(within(deckInspector).getByRole('button', { name: /advance step/i }));
-    expect(within(deckInspector).getByText(/STEP 2 OF 3/i)).toBeInTheDocument();
-
-    await user.click(within(deckInspector).getByRole('button', { name: /Open AgentStudio/i }));
+    await user.click(screen.getAllByRole('button', { name: /Open AgentStudio/i })[0]);
     expect(onOpenStudio).toHaveBeenCalledTimes(1);
 
-    const gateGroup = screen.getByRole('group', { name: 'Gate precondition selector' });
-    await user.click(within(gateGroup).getByRole('button', { name: /\+1 Violation/i }));
-    expect(screen.getByText(/claim_vs_receipt_mismatch/i)).toBeInTheDocument();
-
-    const traceGroup = screen.getByRole('group', { name: 'Trace scrub checkpoints' });
-    await user.click(within(traceGroup).getByRole('button', { name: /09 · Gate/i }));
-    expect(screen.getByText(/Enforced BLOCK verdict on PAYMENT_STATUS_MISMATCH/i)).toBeInTheDocument();
+    await user.click(screen.getAllByRole('button', { name: /Open NovaBank/i })[0]);
+    expect(onOpenNovaBank).toHaveBeenCalledTimes(1);
 
     const stageButton = screen.getByRole('button', { name: /STAGE 05/i });
     await user.click(stageButton);
     expect(stageButton).toHaveAttribute('aria-pressed', 'true');
+
+    expect(within(screen.getByRole('status', { name: /example release gate verdict/i })).getByText('ALLOW')).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByRole('combobox', { name: /Candidate claim/i }), 'SUCCESS');
+    expect(within(screen.getByRole('status', { name: /example release gate verdict/i })).getByText('BLOCK')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('checkbox', { name: /Receipt verification complete/i }));
+    expect(within(screen.getByRole('status', { name: /example release gate verdict/i })).getByText('REVIEW')).toBeInTheDocument();
   });
 });

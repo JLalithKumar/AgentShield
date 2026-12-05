@@ -173,7 +173,7 @@ def trigger_evaluate_and_deploy(
             agent_id=req.agent_id,
             candidate_version_id=req.candidate_version_id,
             user=current_user,
-            environment=req.environment,
+            environment=req.environment or settings.AGENT_DEFAULT_ENVIRONMENT,
             execution_mode=req.execution_mode,
             scenario_ids=req.scenario_ids,
             require_full_coverage=req.require_full_coverage,

@@ -104,7 +104,7 @@
 .agent-context button.secondary,.config-hash button.secondary { min-height: 32px; padding: 4px 9px; font-size: 12px; }
 .config-hash { justify-content: end; font-size: 12px; }
 .config-hash .hash-full { flex-basis:100%; user-select: all; }
-.studio-workbench .grid-two,.studio-workbench .grid-two > *, .trace-layout > *, .workspace .chat-shell > * { min-width: 0; }
+.studio-workbench .grid-two,.studio-workbench .grid-two > *, .trace-layout > *, .workspace .nova-chat-layout > * { min-width: 0; }
 .studio-workbench .grid-two .panel-heading { align-items: flex-start; }
 .studio-workbench .card-padded:has(.debug-kv) .panel-heading { padding-bottom: 11px !important; border-bottom: 1px solid #dce2eb !important; }
 .studio-workbench .studio-graph { border: 1px solid #ccd1e2; border-radius: 7px; background-color: #f2f2f8; background-image: radial-gradient(#b8bacf .8px,transparent .8px); background-size: 14px 14px; }
@@ -157,8 +157,10 @@
 .workspace .timeline-step-btn[data-component*="response"] .timeline-seq { background: #ede8e1; color: #715835; }
 .workspace .timeline-step-btn.violation .timeline-seq { background: #fbe2e2; color: #913549; }
 .workspace .trace-replay { padding: 14px 16px; background: #eaf0f6; border-radius: 6px; }
-.workspace .chat-shell { grid-template-columns: minmax(0,1.7fr) minmax(260px,.85fr); gap: 16px; }
-.workspace .chat-shell .debug-drawer { border: 1px solid #c7d9d3; border-top: 3px solid #487b6e; background: #f4f8f6; border-radius: 7px; }
+.workspace .nova-chat-layout .nova-runtime-details { border: 1px solid #c7d9d3; background: #f8fbfa; border-radius: 7px; }
+.workspace .bank-workspace .nova-chat-layout header select { width: auto; min-width: min(100%, 220px); max-width: 100%; }
+.workspace .bank-workspace .nova-chat-layout > section { padding: 17px 20px; }
+.workspace .bank-workspace .nova-chat-layout .chat-messages { min-height: 240px; }
 .bank-evidence-heading { display: flex; align-items: center; gap: 9px; color: #235b4d; }
 .bank-evidence-heading h3 { font-size: 17px; margin: 0; }
 .bank-welcome { text-align: center; margin: auto; max-width: 35ch; color: #415e5c; }
@@ -184,7 +186,6 @@
 @media(max-width:790px) {
  .workspace .workflow ol { grid-template-columns: repeat(2,minmax(0,1fr)); }
  .workspace .workflow li { display: flex; border: 0; align-items: flex-start; }
- .workspace .chat-shell { grid-template-columns: 1fr; }
  .studio-workbench .studio-playground > .panel:first-child { grid-row: auto; order: 1; }
  .agent-picker { width: 100%; }.agent-picker select { flex: 1; min-width: 130px; }
 }
@@ -199,9 +200,6 @@
 
 .workspace .bank-workspace .nova-status > div { flex: 1 1 480px; }
 .workspace .bank-workspace .nova-status .secondary { white-space: nowrap; }
-.workspace .bank-workspace .chat-shell header select { width: auto; min-width: min(100%, 220px); max-width: 100%; }
-.workspace .bank-workspace .chat-shell > section { padding: 17px 20px; }
-.workspace .bank-workspace .chat-shell .chat-messages { min-height: 210px; }
 @media(min-width: 981px) { .workspace .sidebar nav button { gap: 9px; padding-inline: 12px; } }
 @media(max-width: 570px) {
   .stitch-page .hero-workspace-links { gap: 8px 15px; }

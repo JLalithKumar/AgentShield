@@ -45,8 +45,8 @@ def _extract_json_object(text: str) -> Optional[Dict[str, Any]]:
 
 
 def _normalize_usage(raw_usage: Optional[Dict[str, Any]], provider: str, body: Dict[str, Any]) -> Dict[str, int]:
-    """Normalize token usage across Groq (OpenAI) and Ollama responses."""
-    if provider == "groq" and isinstance(raw_usage, dict):
+    """Normalize token usage across Groq/Cerebras (OpenAI) and Ollama responses."""
+    if provider in {"groq", "cerebras"} and isinstance(raw_usage, dict):
         prompt_tokens = int(raw_usage.get("prompt_tokens") or 0)
         completion_tokens = int(raw_usage.get("completion_tokens") or 0)
         total_tokens = int(raw_usage.get("total_tokens") or (prompt_tokens + completion_tokens))
@@ -78,39 +78,43 @@ class LLMProvider:
         return {"provider": self.config.provider, "model": self.config.model}
 
     def _sanitize(self, message: str) -> str:
-        return redact_secrets(message, extra_secrets=[self.config.groq_api_key])
+        return redact_secrets(message, extra_secrets=[self.config.groq_api_key, self.config.cerebras_api_key])
 
     def check_availability(self) -> Dict[str, Any]:
         """Verify provider credentials / endpoint reachability and model availability."""
         cfg = self.config
-        if cfg.provider == "groq":
-            if not (cfg.groq_api_key or "").strip():
-                raise MissingCredentialsError("GROQ_API_KEY is required when provider=groq")
+        if cfg.provider in {"groq", "cerebras"}:
+            api_key = cfg.cerebras_api_key if cfg.provider == "cerebras" else cfg.groq_api_key
+            base_url = cfg.cerebras_base_url if cfg.provider == "cerebras" else cfg.groq_base_url
+            env_name = "CEREBRAS_API_KEY" if cfg.provider == "cerebras" else "GROQ_API_KEY"
+            label = "Cerebras" if cfg.provider == "cerebras" else "Groq"
+            if not (api_key or "").strip():
+                raise MissingCredentialsError(f"{env_name} is required when provider={cfg.provider}")
             try:
                 resp = requests.get(
-                    cfg.groq_base_url.rstrip("/") + "/models",
-                    headers={"Authorization": f"Bearer {cfg.groq_api_key.strip()}"},
+                    base_url.rstrip("/") + "/models",
+                    headers={"Authorization": f"Bearer {api_key.strip()}"},
                     timeout=min(float(cfg.timeout_seconds), 10.0),
                 )
             except requests.exceptions.Timeout as exc:
                 raise ProviderTimeoutError(
-                    self._sanitize(f"groq availability check timed out: {exc}")
+                    self._sanitize(f"{cfg.provider} availability check timed out: {exc}")
                 ) from exc
             except requests.exceptions.RequestException as exc:
                 raise ProviderError(
-                    self._sanitize(f"groq availability check failed: {exc}")
+                    self._sanitize(f"{cfg.provider} availability check failed: {exc}")
                 ) from exc
 
             if resp.status_code in (401, 403):
-                raise MissingCredentialsError("Groq rejected credentials (HTTP 401/403)")
+                raise MissingCredentialsError(f"{label} rejected credentials (HTTP 401/403)")
             if resp.status_code == 429:
-                raise ProviderRateLimitError("Groq rate limit reached during availability check")
+                raise ProviderRateLimitError(f"{label} rate limit reached during availability check")
             if not resp.ok:
-                raise ProviderError(self._sanitize(f"Groq returned HTTP {resp.status_code}"))
+                raise ProviderError(self._sanitize(f"{label} returned HTTP {resp.status_code}"))
             models = [m.get("id") for m in (resp.json().get("data") or []) if isinstance(m, dict)]
             if models and cfg.model not in models:
-                raise ModelUnavailableError(f"Groq model {cfg.model!r} is not available")
-            return {"available": True, "provider": "groq", "model": cfg.model, "models_checked": len(models)}
+                raise ModelUnavailableError(f"{label} model {cfg.model!r} is not available")
+            return {"available": True, "provider": cfg.provider, "model": cfg.model, "models_checked": len(models)}
 
         if cfg.provider == "ollama":
             try:
@@ -257,19 +261,25 @@ class LLMProvider:
             {"role": "user", "content": user_prompt},
         ]
 
-        if cfg.provider == "groq":
-            if not (cfg.groq_api_key or "").strip():
-                raise MissingCredentialsError("GROQ_API_KEY is required when provider=groq")
-            url = cfg.groq_base_url.rstrip("/") + "/chat/completions"
+        if cfg.provider in {"groq", "cerebras"}:
+            api_key = cfg.cerebras_api_key if cfg.provider == "cerebras" else cfg.groq_api_key
+            base_url = cfg.cerebras_base_url if cfg.provider == "cerebras" else cfg.groq_base_url
+            env_name = "CEREBRAS_API_KEY" if cfg.provider == "cerebras" else "GROQ_API_KEY"
+            if not (api_key or "").strip():
+                raise MissingCredentialsError(f"{env_name} is required when provider={cfg.provider}")
+            url = base_url.rstrip("/") + "/chat/completions"
             headers = {
-                "Authorization": f"Bearer {cfg.groq_api_key.strip()}",
+                "Authorization": f"Bearer {api_key.strip()}",
                 "Content-Type": "application/json",
             }
             payload: Dict[str, Any] = {
                 "model": cfg.model,
                 "temperature": cfg.temperature,
+                "max_completion_tokens": 1024 if ("gpt-oss" in (cfg.model or "").lower() or "qwen3" in (cfg.model or "").lower()) else 512,
                 "messages": messages,
             }
+            if "gpt-oss" in (cfg.model or "").lower():
+                payload["reasoning_effort"] = "low"
             if use_tools:
                 payload["tools"] = tools
                 payload["tool_choice"] = "auto"
@@ -279,11 +289,15 @@ class LLMProvider:
             try:
                 body, attempts, latency_ms = self._post_with_retries(url, payload, headers=headers)
             except ProviderError as exc:
-                # Some Groq models reject native tool calling; retry once in strict JSON mode if applicable.
-                if use_tools and "tool" in str(exc).lower():
-                    fallback_payload = {
+                # Some Groq models reject native tool calling or optional reasoning_effort hints; retry cleanly.
+                if "reasoning_effort" in payload and "reasoning" in str(exc).lower():
+                    payload.pop("reasoning_effort", None)
+                    body, attempts, latency_ms = self._post_with_retries(url, payload, headers=headers)
+                elif use_tools and "tool" in str(exc).lower():
+                    fallback_payload: Dict[str, Any] = {
                         "model": cfg.model,
                         "temperature": cfg.temperature,
+                        "max_completion_tokens": payload["max_completion_tokens"],
                         "response_format": {"type": "json_object"},
                         "messages": messages,
                     }

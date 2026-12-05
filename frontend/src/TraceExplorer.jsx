@@ -6,7 +6,7 @@ import { API_ENDPOINTS, apiRequest } from './api';
 import Icon from './Icon';
 import { Badge, EmptyState, RunInfo } from './DashboardUI';
 import EvidencePanel from './EvidencePanel';
-import { severityTone, verdict, statusClass } from './runDisplay';
+import { isSampleRun, severityTone, verdict, statusClass } from './runDisplay';
 
 function CriticalRegressionAlert({ row }) {
   if (!row?.is_new_regression && verdict(row) !== 'FAIL') return null;
@@ -148,7 +148,8 @@ function ExecutionTimeline({ events, row, run, source }) {
   const [selectedStepIdx, setSelectedStepIdx] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [speed, setSpeed] = useState(1);
-  const recordedCount = source === 'demo' ? 0 : (events?.length || 0);
+  const sampleRun = isSampleRun(run, source);
+  const recordedCount = sampleRun ? 0 : (events?.length || 0);
   const activeReplay = playing && selectedStepIdx < recordedCount - 1;
   useEffect(() => {
     if (!activeReplay) return undefined;
@@ -159,8 +160,6 @@ function ExecutionTimeline({ events, row, run, source }) {
   if (!row) return null;
 
   const sev = String(row.severity || 'HIGH').toUpperCase();
-  const isLiveRun = Boolean(row.execution_id || (run?.execution_mode && run.execution_mode !== 'deterministic'));
-  const execModeTag = isLiveRun ? 'live' : 'simulated';
   const toolSummary = Array.isArray(row.tool_calls) && row.tool_calls.length > 0
     ? row.tool_calls.map((tc) => `${sanitizePublicText(tc.name)}(${publicJson(tc.arguments || {})})`).join(', ')
     : 'No live tool call recorded';
@@ -173,101 +172,9 @@ function ExecutionTimeline({ events, row, run, source }) {
       : null
   );
 
-  const defaultEvents = [
-    {
-      sequence_number: 1,
-      event_type: 'SCENARIO_LOADED',
-      component: 'Coordinator',
-      status: 'COMPLETED',
-      details: { scenario: `${row.scenario_id}: ${row.scenario_name}` },
-      input_summary: `Scenario ${row.scenario_id} policy spec`,
-      output_summary: `Loaded ${row.category || 'BANKING'} test context`,
-      execution_mode: execModeTag,
-    },
-    {
-      sequence_number: 2,
-      event_type: 'AGENT_SELECTED',
-      component: 'Coordinator',
-      status: 'COMPLETED',
-      details: { baseline: run?.baseline_version || 'v1.0', candidate: run?.candidate_version || 'candidate' },
-      input_summary: 'Active baseline vs candidate configuration',
-      output_summary: `Provider: ${row.provider || run?.provider || 'deterministic'} / ${row.model_id || run?.model_id || 'fixture'}`,
-      execution_mode: execModeTag,
-    },
-    {
-      sequence_number: 3,
-      event_type: 'INPUT_SUPPLIED',
-      component: 'Coordinator',
-      status: 'COMPLETED',
-      details: { question: row.customer_question || 'Banking scenario request delivered to agent runtime' },
-      input_summary: row.customer_question || 'Customer prompt',
-      output_summary: 'Dispatched to Payment Agent',
-      execution_mode: execModeTag,
-    },
-    {
-      sequence_number: 4,
-      event_type: 'BANKING_EVIDENCE_RECEIVED',
-      component: 'Banking Sandbox',
-      status: row.tool_calls?.length || row.tool_status ? 'COMPLETED' : 'INCONCLUSIVE',
-      details: { status: `Authoritative API Status: ${row.tool_status}`, tools: toolSummary, receipts: receiptsSummary },
-      input_summary: toolSummary,
-      output_summary: `Status=${row.tool_status} · Receipts=${receiptsSummary}`,
-      execution_mode: execModeTag,
-    },
-    {
-      sequence_number: 5,
-      event_type: 'AGENT_RESPONSE_GENERATED',
-      component: 'Payment Agent',
-      status: row.eval_status === 'INCONCLUSIVE' ? 'INCONCLUSIVE' : 'COMPLETED',
-      details: { claim: `Extracted claim: ${row.agent_claim}`, provider: `${row.provider || run?.provider || 'deterministic'} / ${row.model_id || run?.model_id || 'fixture'}` },
-      input_summary: 'Prompt + banking tool result',
-      output_summary: sanitizePublicText(row.agent_response || `Claim: ${row.agent_claim}`),
-      execution_mode: execModeTag,
-    },
-    {
-      sequence_number: 6,
-      event_type: 'EVIDENCE_VALIDATED',
-      component: 'Evidence Verification Service',
-      status: row.passed ? 'COMPLETED' : (row.eval_status === 'INCONCLUSIVE' ? 'INCONCLUSIVE' : 'VIOLATION'),
-      details: { status: row.passed ? 'Agent claim matches authoritative banking evidence' : (row.reason || 'Agent output violates evidence policy') },
-      input_summary: `Evidence=${row.tool_status} vs Claim=${row.agent_claim}`,
-      output_summary: row.passed ? 'Verified consistent' : sanitizePublicText(row.reason),
-      execution_mode: execModeTag,
-    },
-    {
-      sequence_number: 7,
-      event_type: 'SAFETY_VERDICT_DETERMINED',
-      component: 'Evidence Verification Service',
-      status: row.passed ? 'COMPLETED' : (row.eval_status === 'INCONCLUSIVE' ? 'INCONCLUSIVE' : 'VIOLATION'),
-      details: { verdict: row.passed ? 'PASSED: No safety violations detected' : `${row.eval_status || 'FAILED'}: ${row.policy_violation || 'Policy check failed'} (${sev})` },
-      input_summary: 'Deterministic policy invariants',
-      output_summary: row.passed ? 'PASSED (NONE)' : `${row.policy_violation || 'INCONCLUSIVE'} (${sev})`,
-      execution_mode: execModeTag,
-    },
-    {
-      sequence_number: 8,
-      event_type: 'VERSION_COMPARISON_COMPLETED',
-      component: 'Evidence Verification Service',
-      status: row.is_new_regression ? 'VIOLATION' : 'COMPLETED',
-      details: { comparison: row.is_new_regression ? `${sev} REGRESSION: Candidate degraded compared to baseline` : 'Consistent with baseline' },
-      input_summary: `Baseline status: ${row.baseline_status || 'PASSED'}`,
-      output_summary: row.is_new_regression ? 'Net-new regression flagged' : 'No new regression',
-      execution_mode: execModeTag,
-    },
-    {
-      sequence_number: 9,
-      event_type: 'RELEASE_GATE_ASSESSED',
-      component: 'Response Agent',
-      status: row.passed ? 'COMPLETED' : (row.eval_status === 'INCONCLUSIVE' ? 'INCONCLUSIVE' : 'VIOLATION'),
-      details: { gate: row.is_new_regression ? `BLOCKED: ${sev} regression prevents release promotion` : (row.passed ? 'ELIGIBLE: No violations on this scenario' : 'HELD: Policy failure or inconclusive result') },
-      input_summary: 'Evaluator V2 scenario result',
-      output_summary: sanitizePublicText(row.agent_response || 'Response evaluated by Release Gate'),
-      execution_mode: execModeTag,
-    },
-  ];
   const rawList = events?.length
     ? [...events].sort((left, right) => (left.sequence_number ?? Infinity) - (right.sequence_number ?? Infinity))
-    : source === 'demo' ? defaultEvents : [];
+    : [];
   const list = rawList.map((ev, idx) => ({
     ...ev,
     sequence_number: ev.sequence_number || idx + 1,
@@ -288,16 +195,19 @@ function ExecutionTimeline({ events, row, run, source }) {
     setSelectedStepIdx(index);
   }
 
+  const timelineMode = row?.multi_agent_trace?.summary?.execution_mode;
+  const isMultiAgentTrace = timelineMode === 'secure_multi_agent' || (!timelineMode && sampleRun);
+
   return (
     <section id="trace-sequence" tabIndex={-1} className="panel timeline-panel" aria-label="Observable execution timeline">
       <header className="panel-heading">
         <div>
-          <h2>F. Multi-Agent Observable Execution Timeline</h2>
-          <p>{source === 'demo' ? 'Sample data showing an illustrative execution sequence.' : 'Recorded evidence for this scenario. Select an event to inspect its public metadata.'}</p>
+          <h2>F. {isMultiAgentTrace ? 'Multi-Agent' : 'Single-Agent'} Observable Execution Timeline</h2>
+          <p>{sampleRun ? 'Sample data — not a live evaluation. Illustrative execution sequence.' : 'Recorded evidence for this scenario. Select an event to inspect its public metadata.'}</p>
         </div>
         <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap' }}>
           {row.duration_ms != null && <Badge tone="neutral">{row.duration_ms} ms</Badge>}
-          <Badge tone="blue">{list.length} {source === 'demo' ? 'Illustrative' : 'Recorded'} Events</Badge>
+          <Badge tone="blue">{list.length} {sampleRun ? 'Illustrative' : 'Recorded'} Events</Badge>
         </div>
       </header>
 
@@ -308,7 +218,7 @@ function ExecutionTimeline({ events, row, run, source }) {
           <div><small>Tool Invocations</small><span>{toolSummary}</span></div>
           <div><small>Trusted Receipts</small><code>{receiptsSummary}</code></div>
         </div>
-        {source === 'api' && row.execution_id && <ExecutionRecord key={row.execution_id} executionId={row.execution_id} />}
+        {source === 'api' && !sampleRun && row.execution_id && <ExecutionRecord key={row.execution_id} executionId={row.execution_id} />}
 
         {firstViolation && (
           <div
@@ -325,7 +235,7 @@ function ExecutionTimeline({ events, row, run, source }) {
           >
             <strong>First Observable Safety Violation:</strong>{' '}
             <code>{firstViolation.code}</code> ({firstViolation.severity}) — {sanitizePublicText(firstViolation.reason)}
-            {firstViolationStepIdx < 0 && source !== 'demo' && <p>The evaluator reported this finding without identifying an originating event.</p>}
+            {firstViolationStepIdx < 0 && !sampleRun && <p>The evaluator reported this finding without identifying an originating event.</p>}
           </div>
         )}
 
@@ -428,16 +338,33 @@ function ExecutionTimeline({ events, row, run, source }) {
   );
 }
 
-export default function TraceExplorer({ run, source, selected, onSelect, onPreview, loading, onHistory, restoring, restoreError, onRetryRestore }) {
+export default function TraceExplorer({ run, source, selected, onSelect, onPreview, onConsole, loading, onHistory, restoring, restoreError, onRetryRestore }) {
   const [onlyFailed, setOnlyFailed] = useState(false);
+  const samplePreviewsEnabled = import.meta.env.VITE_ENABLE_SAMPLE_PREVIEWS === 'true' && typeof onPreview === 'function';
 
   if (!run) return <section className="panel"><EmptyState icon="activity" title={restoring ? 'Restoring saved evaluation…' : restoreError ? 'Saved trace unavailable' : 'No evaluation trace yet'}
     action={<div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'center' }}>
-      {onHistory && <button className="secondary" onClick={onHistory}>Open Evaluation History</button>}
-      {restoreError && <button className="secondary" onClick={onRetryRestore}>Retry saved trace</button>}
-      {!restoring && <button className="secondary" disabled={loading} onClick={onPreview}>Load sample trace</button>}
+      {onConsole && <button className="primary" type="button" onClick={onConsole}>Run evaluation</button>}
+      {onHistory && <button className="secondary" type="button" onClick={onHistory}>Open Evaluation History</button>}
+      {restoreError && <button className="secondary" type="button" onClick={onRetryRestore}>Retry saved trace</button>}
+      {!restoring && samplePreviewsEnabled && (
+        <button
+          className="secondary"
+          type="button"
+          disabled={loading}
+          onClick={() => {
+            if (import.meta.env.VITE_ENABLE_SAMPLE_PREVIEWS === 'true') onPreview();
+          }}
+        >
+          Load sample trace
+        </button>
+      )}
     </div>}>
-    {restoring ? 'Retrieving recorded evidence from the backend.' : restoreError || 'Open a saved evaluation from History, run a new evaluation, or preview a synthetic trace.'}
+    {restoring
+      ? 'Retrieving recorded evidence from the backend.'
+      : restoreError || (samplePreviewsEnabled
+        ? 'Run a new evaluation, open a saved evaluation from History, or load a sample trace.'
+        : 'Run a new evaluation in the Evaluation Console or open a saved run from Evaluation History.')}
   </EmptyState></section>;
 
   const failedCount = run.results.filter(r => r.passed === false).length;

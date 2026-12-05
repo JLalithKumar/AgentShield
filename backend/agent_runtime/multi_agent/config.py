@@ -68,6 +68,8 @@ class MultiAgentConfig:
     model: str = os.getenv("AGENTSHIELD_LLM_MODEL", os.getenv("OLLAMA_MODEL", "qwen3:latest"))
     groq_api_key: str = os.getenv("GROQ_API_KEY", "")
     groq_base_url: str = os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
+    cerebras_api_key: str = os.getenv("CEREBRAS_API_KEY", "")
+    cerebras_base_url: str = os.getenv("CEREBRAS_BASE_URL", "https://api.cerebras.ai/v1")
     ollama_base_url: str = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434")
     timeout_seconds: float = float(os.getenv("AGENTSHIELD_LLM_TIMEOUT", "45"))
     temperature: float = float(os.getenv("AGENTSHIELD_LLM_TEMPERATURE", "0"))
@@ -114,7 +116,7 @@ class AgentProfile:
         return f"CFG-{digest}"
 
 
-_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)
+_THINK_BLOCK_RE = re.compile(r"<(?:think|reasoning)>.*?</(?:think|reasoning)>", re.IGNORECASE | re.DOTALL)
 _BEARER_RE = re.compile(r"(Bearer\s+)[A-Za-z0-9._\-]+", re.IGNORECASE)
 _GROQ_KEY_RE = re.compile(r"\bgsk_[A-Za-z0-9_\-]{8,}\b")
 _SECRET_KV_RE = re.compile(

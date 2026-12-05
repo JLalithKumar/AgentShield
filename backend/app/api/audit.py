@@ -7,6 +7,7 @@ from fastapi import APIRouter, Body, Depends, HTTPException, Response, status
 from sqlalchemy.orm import Session
 
 from backend.app.api.deps import get_current_user
+from backend.app.core.config import settings
 from backend.app.database.models import (
     Deployment,
     DeploymentAuditLog,
@@ -43,7 +44,7 @@ def _build_report_for_run(evaluation_id: str, current_user: User, db: Session) -
         .order_by(DeploymentAuditLog.created_at.desc())
         .first()
     )
-    target_env = dep_req.environment if dep_req else "sandbox"
+    target_env = dep_req.environment if dep_req else settings.AGENT_DEFAULT_ENVIRONMENT
     dep = (
         db.query(Deployment)
         .filter(Deployment.agent_id == (run.agent_id or "banking-assistant"), Deployment.environment == target_env)
@@ -73,10 +74,17 @@ def _build_report_for_run(evaluation_id: str, current_user: User, db: Session) -
         })
 
     if (run.execution_mode or "deterministic").lower() == "deterministic":
-        failed_count = max(0, (run.total_tests or 0) - (run.passed or 0))
+        completed_or_total = run.total_tests or 0
+        inconclusive_cnt = run.inconclusive_count or 0
+        failed_count = max(0, completed_or_total - (run.passed or 0) - inconclusive_cnt)
     else:
-        completed_or_total = run.completed_scenarios if run.completed_scenarios is not None else (run.total_tests or 0)
-        failed_count = max(0, completed_or_total - (run.passed or 0))
+        completed_or_total = len(ordered) if ordered else (run.completed_scenarios if run.completed_scenarios is not None else 0)
+        inconclusive_cnt = (
+            sum(1 for r in ordered if str(r.eval_status or "").upper() == "INCONCLUSIVE")
+            if ordered
+            else (run.inconclusive_count or 0)
+        )
+        failed_count = max(0, completed_or_total - (run.passed or 0) - inconclusive_cnt)
     regressed = [r for r in ordered if r.is_new_regression]
     run_dict = {
         "run_id": run.run_id,
@@ -94,9 +102,10 @@ def _build_report_for_run(evaluation_id: str, current_user: User, db: Session) -
         "created_at": run.created_at.isoformat() if run.created_at else None,
         "completed_at": run.completed_at.isoformat() if run.completed_at else None,
         "total_tests": run.total_tests,
+        "completed_scenarios": completed_or_total,
         "passed": run.passed,
         "failed": failed_count,
-        "inconclusive_count": run.inconclusive_count or 0,
+        "inconclusive_count": inconclusive_cnt,
         "critical_regressions": run.critical_regressions,
         "high_regressions": run.high_regressions or 0,
         "abs_critical_violations": run.abs_critical_violations or run.critical_regressions,

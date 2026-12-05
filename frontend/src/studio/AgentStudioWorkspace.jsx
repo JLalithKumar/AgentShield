@@ -10,6 +10,22 @@ import ReleaseCheckpoint from '../ReleaseCheckpoint';
 
 const DEFAULT_AGENT_ID = 'banking-assistant';
 
+const INITIAL_DRAFT = {
+  version_label: 'v1.0.1-candidate',
+  system_prompt: '',
+  provider: 'ollama',
+  model_id: 'qwen2.5:3b',
+  model_revision: '',
+  is_pinned_revision: false,
+  temperature: 0,
+  max_output_tokens: 512,
+  max_tool_iterations: 4,
+  request_timeout_seconds: 30,
+  enabled_tools: ['get_transaction_status', 'get_account_balance', 'get_transaction_history', 'get_refund_status'],
+  adapter_mode: 'authoritative',
+  runtime_config: {},
+};
+
 const SPECIALIST_AGENTS = ['Payment Agent', 'Transaction Agent', 'Account Agent'];
 
 function MultiAgentArchitectureCanvas({ configSource, toolsCatalog, providerHealth, executing = false, recordedTrace = null, executionId = null }) {
@@ -241,26 +257,13 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
   const [auditLogs, setAuditLogs] = useState([]);
 
   const [loading, setLoading] = useState(true);
+  const [switchingAgent, setSwitchingAgent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [banner, setBanner] = useState(null);
 
   // Draft configuration form state (always creates a NEW immutable candidate version)
-  const [draft, setDraft] = useState({
-    version_label: 'v1.0.1-candidate',
-    system_prompt: '',
-    provider: 'ollama',
-    model_id: 'qwen2.5:3b',
-    model_revision: '',
-    is_pinned_revision: false,
-    temperature: 0,
-    max_output_tokens: 512,
-    max_tool_iterations: 4,
-    request_timeout_seconds: 30,
-    enabled_tools: ['get_transaction_status', 'get_account_balance', 'get_transaction_history', 'get_refund_status'],
-    adapter_mode: 'authoritative',
-    runtime_config: {},
-  });
+  const [draft, setDraft] = useState(INITIAL_DRAFT);
 
   // Playground state
   const [playgroundVersionId, setPlaygroundVersionId] = useState('');
@@ -282,77 +285,141 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
   const [rollbackTargetId, setRollbackTargetId] = useState('');
   const [rollbackReason, setRollbackReason] = useState('Restore verified safe baseline after incident review.');
 
-  const loadStudioData = useCallback(async (showSpinner = true, agentIdOverride = null) => {
-    const targetAgentId = agentIdOverride || selectedAgentId || DEFAULT_AGENT_ID;
+  const selectedAgentRef = useRef(selectedAgentId);
+  const loadRequestRef = useRef(null);
+  const loadSeqRef = useRef(0);
+  const isInitialMountRef = useRef(true);
+  const draftDirtyRef = useRef(false);
+
+  function updateDraft(updater, markDirty = true) {
+    if (markDirty) draftDirtyRef.current = true;
+    setDraft(updater);
+  }
+
+  const loadStudioData = useCallback(async (agentIdOverride = null, { showSpinner = true, isAgentSwitch = false } = {}) => {
+    const targetAgentId = agentIdOverride || selectedAgentRef.current || DEFAULT_AGENT_ID;
+    loadRequestRef.current?.abort();
+    const controller = new AbortController();
+    loadRequestRef.current = controller;
+    const requestSeq = ++loadSeqRef.current;
+
     if (showSpinner) {
       setLoading(true);
     }
+    if (isAgentSwitch) {
+      setSwitchingAgent(true);
+    }
     setError('');
     try {
+      const opts = { signal: controller.signal };
       const [agentsList, ag, vers, activeRes, health, mods, tools, deps, reqs, logs] = await Promise.all([
-        apiRequest(API_ENDPOINTS.agents).catch(() => []),
-        apiRequest(API_ENDPOINTS.agentDetails(targetAgentId)),
-        apiRequest(API_ENDPOINTS.agentVersions(targetAgentId)),
-        apiRequest(API_ENDPOINTS.agentActiveVersion(targetAgentId)).catch(() => null),
-        apiRequest(API_ENDPOINTS.modelsHealth),
-        apiRequest(API_ENDPOINTS.models),
-        apiRequest(API_ENDPOINTS.tools),
-        apiRequest(`${API_ENDPOINTS.deployments}?agent_id=${encodeURIComponent(targetAgentId)}`),
-        apiRequest(`${API_ENDPOINTS.deploymentRequests}?agent_id=${encodeURIComponent(targetAgentId)}`),
-        apiRequest(`${API_ENDPOINTS.deploymentAuditLogs}?agent_id=${encodeURIComponent(targetAgentId)}`),
+        apiRequest(API_ENDPOINTS.agents, opts).catch(() => (controller.signal.aborted ? null : [])),
+        apiRequest(API_ENDPOINTS.agentDetails(targetAgentId), opts),
+        apiRequest(API_ENDPOINTS.agentVersions(targetAgentId), opts),
+        apiRequest(API_ENDPOINTS.agentActiveVersion(targetAgentId), opts).catch(() => null),
+        apiRequest(API_ENDPOINTS.modelsHealth, opts),
+        apiRequest(API_ENDPOINTS.models, opts),
+        apiRequest(API_ENDPOINTS.tools, opts),
+        apiRequest(`${API_ENDPOINTS.deployments}?agent_id=${encodeURIComponent(targetAgentId)}`, opts),
+        apiRequest(`${API_ENDPOINTS.deploymentRequests}?agent_id=${encodeURIComponent(targetAgentId)}`, opts),
+        apiRequest(`${API_ENDPOINTS.deploymentAuditLogs}?agent_id=${encodeURIComponent(targetAgentId)}`, opts),
       ]);
+      if (controller.signal.aborted || requestSeq !== loadSeqRef.current || selectedAgentRef.current !== targetAgentId) {
+        return;
+      }
+
+      const versList = Array.isArray(vers) ? vers : [];
       if (Array.isArray(agentsList)) setAgents(agentsList);
       setAgent(ag);
-      setVersions(Array.isArray(vers) ? vers : []);
+      setVersions(versList);
       setActiveVersion(activeRes?.version || null);
       setProviderHealth(health);
       setModelsData(mods || { providers: {}, models: [] });
       setToolsCatalog(tools?.tools || []);
-      setActiveDeployment(Array.isArray(deps) && deps.length ? deps[0] : null);
+      const depList = Array.isArray(deps) ? deps : [];
+      const preferredEnv = activeRes?.environment || ag?.environment || 'sandbox';
+      const matchedDep = depList.find((item) => item.environment === preferredEnv) || depList[0] || null;
+      setActiveDeployment(matchedDep);
+      if (preferredEnv !== 'sandbox') {
+        setDeployMode((prev) => (prev === 'live_quick' ? 'live_full' : prev));
+      }
       setDeploymentRequests(Array.isArray(reqs) ? reqs : []);
       setAuditLogs(Array.isArray(logs) ? logs : []);
 
       if (activeRes?.version) {
         const av = activeRes.version;
-        setDraft((prev) => prev.system_prompt ? prev : {
-          version_label: `cand-${(vers?.length || 1) + 1}`,
-          system_prompt: av.system_prompt,
-          provider: av.provider,
-          model_id: av.model_id,
-          model_revision: av.model_revision || '',
-          is_pinned_revision: Boolean(av.is_pinned_revision),
-          temperature: av.temperature,
-          max_output_tokens: av.max_output_tokens,
-          max_tool_iterations: av.max_tool_iterations,
-          request_timeout_seconds: av.request_timeout_seconds,
-          enabled_tools: av.enabled_tools || [],
-          adapter_mode: av.tool_adapter_config?.adapter_mode || 'authoritative',
-          runtime_config: av.runtime_config || {},
-        });
-        setPlaygroundVersionId((prev) => prev || av.version_id);
-        setCompareBaseId((prev) => prev || av.version_id);
-        setRollbackTargetId((prev) => prev || av.version_id);
+        if (!draftDirtyRef.current) {
+          setDraft({
+            version_label: `cand-${(versList.length || 1) + 1}`,
+            system_prompt: av.system_prompt,
+            provider: av.provider,
+            model_id: av.model_id,
+            model_revision: av.model_revision || '',
+            is_pinned_revision: Boolean(av.is_pinned_revision),
+            temperature: av.temperature,
+            max_output_tokens: av.max_output_tokens,
+            max_tool_iterations: av.max_tool_iterations,
+            request_timeout_seconds: av.request_timeout_seconds,
+            enabled_tools: av.enabled_tools || [],
+            adapter_mode: av.tool_adapter_config?.adapter_mode || 'authoritative',
+            runtime_config: av.runtime_config || {},
+          });
+        }
+        setPlaygroundVersionId((prev) => (prev && versList.some(v => v.version_id === prev) ? prev : av.version_id));
+        setCompareBaseId((prev) => (prev && versList.some(v => v.version_id === prev) ? prev : av.version_id));
+        setRollbackTargetId((prev) => (prev && versList.some(v => v.version_id === prev) ? prev : av.version_id));
       }
-      if (Array.isArray(vers) && vers.length > 0) {
-        setSelectedCandidateId((prev) => prev || vers[0].version_id);
-        setCompareCandId((prev) => prev || vers[0].version_id);
+      if (versList.length > 0) {
+        setSelectedCandidateId((prev) => (prev && versList.some(v => v.version_id === prev) ? prev : versList[0].version_id));
+        setCompareCandId((prev) => (prev && versList.some(v => v.version_id === prev) ? prev : versList[0].version_id));
       }
     } catch (err) {
+      if (controller.signal.aborted || requestSeq !== loadSeqRef.current || selectedAgentRef.current !== targetAgentId) {
+        return;
+      }
       setError(err.message || 'Failed to load AgentStudio workspace.');
     } finally {
-      setLoading(false);
+      if (!controller.signal.aborted && requestSeq === loadSeqRef.current && selectedAgentRef.current === targetAgentId) {
+        setLoading(false);
+        setSwitchingAgent(false);
+      }
     }
-  }, [selectedAgentId]);
+  }, []);
 
   useEffect(() => {
-    let active = true;
-    Promise.resolve().then(() => {
-      if (active) loadStudioData(false);
-    });
-    return () => {
-      active = false;
-    };
-  }, [loadStudioData]);
+    const initial = isInitialMountRef.current;
+    isInitialMountRef.current = false;
+    selectedAgentRef.current = selectedAgentId;
+    loadStudioData(selectedAgentId, { showSpinner: initial, isAgentSwitch: !initial });
+  }, [selectedAgentId, loadStudioData]);
+
+  useEffect(() => () => loadRequestRef.current?.abort(), []);
+
+  function selectAgent(nextId) {
+    if (!nextId || nextId === selectedAgentId) return;
+    loadRequestRef.current?.abort();
+    selectedAgentRef.current = nextId;
+    draftDirtyRef.current = false;
+    setSelectedAgentId(nextId);
+    setSwitchingAgent(true);
+    setAgent(null);
+    setVersions([]);
+    setActiveVersion(null);
+    setActiveDeployment(null);
+    setDeploymentRequests([]);
+    setAuditLogs([]);
+    setSelectedCandidateId('');
+    setPlaygroundVersionId('');
+    setCompareBaseId('');
+    setCompareCandId('');
+    setRollbackTargetId('');
+    setCompareResult(null);
+    setDeployResult(null);
+    setPlaygroundResult(null);
+    setError('');
+    setBanner(null);
+    setDraft(INITIAL_DRAFT);
+  }
 
   const providerModels = useMemo(() => {
     const list = modelsData?.models || [];
@@ -360,9 +427,10 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
   }, [modelsData, draft.provider]);
 
   function applyPreset(key) {
+    if (loading || switchingAgent) return;
     const preset = EXPERIMENT_PRESETS[key];
     if (!preset) return;
-    setDraft((prev) => ({
+    updateDraft((prev) => ({
       ...prev,
       version_label: `${preset.labelSuffix}-${versions.length + 1}`,
       system_prompt: preset.prompt,
@@ -373,6 +441,8 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
   }
 
   async function saveImmutableCandidate() {
+    if (busy || loading || switchingAgent) return null;
+    const actionAgentId = selectedAgentRef.current;
     const promptLength = Array.from(draft.system_prompt.trim()).length;
     if (promptLength < 10 || promptLength > 8000) {
       setError('System prompt must contain between 10 and 8,000 characters.');
@@ -386,7 +456,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
     setError('');
     setBanner(null);
     try {
-      const created = await apiRequest(API_ENDPOINTS.agentVersions(selectedAgentId), {
+      const created = await apiRequest(API_ENDPOINTS.agentVersions(actionAgentId), {
         method: 'POST',
         body: JSON.stringify({
           version_label: draft.version_label.trim() || `cand-${versions.length + 1}`,
@@ -408,6 +478,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
           parent_version_id: activeVersion?.version_id || null,
         }),
       });
+      if (selectedAgentRef.current !== actionAgentId) return null;
       setSelectedCandidateId(created.version_id);
       setPlaygroundVersionId(created.version_id);
       setCompareCandId(created.version_id);
@@ -415,9 +486,10 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
         tone: 'success',
         text: `Saved immutable candidate ${created.version_label} (SHA-256: ${created.config_hash.slice(0, 12)}...).`,
       });
-      await loadStudioData();
+      await loadStudioData(actionAgentId, { showSpinner: false });
       return created;
     } catch (err) {
+      if (selectedAgentRef.current !== actionAgentId) return null;
       setError(err.message || 'Could not save immutable candidate version.');
       return null;
     } finally {
@@ -427,20 +499,23 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
 
   async function handleRunPlayground(event) {
     if (event) event.preventDefault();
-    if (!playgroundInput.trim()) return;
+    if (busy || loading || switchingAgent || !playgroundInput.trim()) return;
+    const actionAgentId = selectedAgentRef.current;
     setPlaygroundBusy(true);
     setPlaygroundResult(null);
     setError('');
     try {
-      const res = await apiRequest(API_ENDPOINTS.agentPlayground(selectedAgentId), {
+      const res = await apiRequest(API_ENDPOINTS.agentPlayground(actionAgentId), {
         method: 'POST',
         body: JSON.stringify({
           version_id: playgroundVersionId || activeVersion?.version_id,
           message: playgroundInput.trim(),
         }),
       });
+      if (selectedAgentRef.current !== actionAgentId) return;
       setPlaygroundResult(res);
     } catch (err) {
+      if (selectedAgentRef.current !== actionAgentId) return;
       setError(err.message || 'Playground execution failed.');
     } finally {
       setPlaygroundBusy(false);
@@ -448,15 +523,18 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
   }
 
   async function handleCompareVersions() {
-    if (!compareBaseId || !compareCandId) return;
+    if (busy || loading || switchingAgent || !compareBaseId || !compareCandId) return;
+    const actionAgentId = selectedAgentRef.current;
     setBusy(true);
     setError('');
     try {
       const diff = await apiRequest(
-        API_ENDPOINTS.agentVersionsCompare(selectedAgentId, compareBaseId, compareCandId)
+        API_ENDPOINTS.agentVersionsCompare(actionAgentId, compareBaseId, compareCandId)
       );
+      if (selectedAgentRef.current !== actionAgentId) return;
       setCompareResult(diff);
     } catch (err) {
+      if (selectedAgentRef.current !== actionAgentId) return;
       setError(err.message || 'Could not compare versions.');
     } finally {
       setBusy(false);
@@ -464,6 +542,8 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
   }
 
   async function handleEvaluateAndDeploy(candidateIdOverride = null) {
+    if (busy || loading || switchingAgent) return;
+    const actionAgentId = selectedAgentRef.current;
     let targetId = candidateIdOverride || selectedCandidateId;
     if (isMultiAgent(versions.find(v => v.version_id === targetId)) || (!targetId && isMultiAgent(draft))) {
       setError('Experimental multi-agent versions cannot be deployed. Use Evaluate Only.');
@@ -471,24 +551,35 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
     }
     if (!targetId) {
       const created = await saveImmutableCandidate();
-      if (!created) return;
+      if (!created || selectedAgentRef.current !== actionAgentId) return;
       targetId = created.version_id;
     }
+    const governanceEnv = activeDeployment?.environment || agent?.environment || 'sandbox';
     setBusy(true);
     setError('');
     setDeployResult(null);
-    setBanner({ tone: 'blue', text: 'Submitting candidate to AgentShield Release Gate V2...' });
+    setBanner({ tone: 'blue', text: `Submitting candidate to AgentShield Release Gate V2 (${governanceEnv})...` });
     try {
-      const out = await apiRequest(API_ENDPOINTS.deployments, {
+      const useAsync = deployMode === 'live_full';
+      let out = await apiRequest(API_ENDPOINTS.deployments, {
         method: 'POST',
         body: JSON.stringify({
-          agent_id: selectedAgentId,
+          agent_id: actionAgentId,
           candidate_version_id: targetId,
-          environment: 'sandbox',
+          environment: governanceEnv,
           execution_mode: deployMode,
-          async_mode: false,
+          timeout_seconds: deployMode === 'live_full' ? 600 : 300,
+          async_mode: useAsync,
         }),
       });
+      const terminalDeploy = new Set(['PROMOTED', 'BLOCKED', 'REVIEW_REQUIRED', 'FAILED', 'ROLLED_BACK']);
+      const depId = out.deployment_id || out.request_id;
+      for (let i = 0; i < 750 && depId && !terminalDeploy.has(out.status); i += 1) {
+        await new Promise((r) => setTimeout(r, 800));
+        if (selectedAgentRef.current !== actionAgentId) return;
+        out = await apiRequest(API_ENDPOINTS.deploymentDetails(depId));
+      }
+      if (selectedAgentRef.current !== actionAgentId) return;
       setDeployResult(out);
       setBanner({
         tone: out.promoted ? 'success' : 'danger',
@@ -496,8 +587,9 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
           ? `Deployment ALLOWED & PROMOTED: ${out.candidate_version_label} is now active in NovaBank.`
           : `Deployment ${out.release_verdict || out.status}: active version remains ${out.current_active_version_label}.`,
       });
-      await loadStudioData();
+      await loadStudioData(actionAgentId, { showSpinner: false });
     } catch (err) {
+      if (selectedAgentRef.current !== actionAgentId) return;
       setError(err.message || 'Evaluate & Deploy request failed.');
     } finally {
       setBusy(false);
@@ -505,6 +597,8 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
   }
 
   async function handleEvaluateOnly(candidateIdOverride = null) {
+    if (busy || loading || switchingAgent) return;
+    const actionAgentId = selectedAgentRef.current;
     const targetId = candidateIdOverride || selectedCandidateId;
     if (!targetId) return;
     setBusy(true);
@@ -512,18 +606,42 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
     setDeployResult(null);
     setBanner({ tone: 'blue', text: 'Submitting candidate to AgentShield safety evaluation (no auto-promotion)...' });
     try {
-      const evalOut = await apiRequest(API_ENDPOINTS.evaluations, {
+      const governanceEnv = activeDeployment?.environment || agent?.environment || 'sandbox';
+      const useAsync = deployMode === 'live_full';
+      let evalOut = await apiRequest(API_ENDPOINTS.evaluations, {
         method: 'POST',
         body: JSON.stringify({
-          agent_id: selectedAgentId,
+          agent_id: actionAgentId,
           baseline_version_id: activeVersion?.version_id || null,
           candidate_version_id: targetId,
+          environment: governanceEnv,
           execution_mode: deployMode,
-          async_mode: false,
+          timeout_seconds: deployMode === 'live_full' ? 600 : 300,
+          async_mode: useAsync,
         }),
       });
+      const evalId = evalOut.evaluation_id || evalOut.run_id;
+      const terminalJobs = new Set(['COMPLETED', 'FAILED', 'CANCELLED']);
+      for (let i = 0; i < 750 && evalId && evalOut.job_status && !terminalJobs.has(evalOut.job_status); i += 1) {
+        await new Promise((r) => setTimeout(r, 800));
+        if (selectedAgentRef.current !== actionAgentId) return;
+        const vOut = await apiRequest(API_ENDPOINTS.evaluationVerdict(evalId));
+        if (terminalJobs.has(vOut.job_status)) {
+          evalOut = await apiRequest(API_ENDPOINTS.evaluationDetails(evalId));
+          break;
+        }
+      }
+      if (selectedAgentRef.current !== actionAgentId) return;
+      const resultsLen = Array.isArray(evalOut.results) ? evalOut.results.length : (evalOut.completed_scenarios ?? evalOut.total_tests ?? 0);
+      const completedCount = evalOut.completed_scenarios ?? resultsLen;
+      const evalComplete = evalOut.complete !== false
+        && evalOut.job_status !== 'FAILED'
+        && evalOut.job_status !== 'CANCELLED'
+        && (!evalOut.total_tests || (completedCount === evalOut.total_tests && resultsLen === evalOut.total_tests))
+        && evalOut.promotion_eligible !== false;
       const label = releaseLabel(evalOut);
-      const verdict = label === 'ALLOWED' ? 'ALLOW' : label === 'BLOCKED' ? 'BLOCK' : label;
+      let verdict = label === 'ALLOWED' ? 'ALLOW' : label === 'BLOCKED' ? 'BLOCK' : label;
+      if (verdict === 'ALLOW' && !evalComplete) verdict = 'REVIEW';
       setDeployResult({
         request_id: evalOut.evaluation_id || evalOut.run_id,
         evaluation_id: evalOut.evaluation_id || evalOut.run_id,
@@ -543,6 +661,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
           : `Evaluation ${verdict}: promotion is disabled; active version remains ${activeVersion?.version_label || 'baseline'}.`,
       });
     } catch (err) {
+      if (selectedAgentRef.current !== actionAgentId) return;
       setError(err.message || 'Safety evaluation request failed.');
     } finally {
       setBusy(false);
@@ -562,9 +681,8 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
       setShowCreateAgent(false);
       setNewAgentName('');
       setNewAgentDesc('');
-      setSelectedAgentId(created.agent_id);
+      selectAgent(created.agent_id);
       setBanner({ tone: 'success', text: `Created agent "${created.name}" (${created.agent_id}).` });
-      await loadStudioData(false, created.agent_id);
     } catch (err) {
       setError(err.message || 'Could not register new agent.');
     } finally {
@@ -573,7 +691,9 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
   }
 
   async function handleRollback() {
-    if (!activeDeployment || !rollbackCandidates.some(version => version.version_id === rollbackTargetId) || !rollbackReason.trim()) return;
+    if (busy || loading || switchingAgent || !activeDeployment || !rollbackCandidates.some(version => version.version_id === rollbackTargetId) || !rollbackReason.trim()) return;
+    const actionAgentId = selectedAgentRef.current;
+    const governanceEnv = activeDeployment?.environment || agent?.environment || 'sandbox';
     setBusy(true);
     setError('');
     try {
@@ -582,15 +702,17 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
         body: JSON.stringify({
           target_version_id: rollbackTargetId,
           reason: rollbackReason,
-          environment: 'sandbox',
+          environment: governanceEnv,
         }),
       });
+      if (selectedAgentRef.current !== actionAgentId) return;
       setBanner({
         tone: 'success',
-        text: `Rolled back sandbox active version to ${res.active_version_label}.`,
+        text: `Rolled back ${res.environment || governanceEnv} active version to ${res.active_version_label}.`,
       });
-      await loadStudioData();
+      await loadStudioData(actionAgentId, { showSpinner: false });
     } catch (err) {
+      if (selectedAgentRef.current !== actionAgentId) return;
       setError(err.message || 'Rollback rejected.');
     } finally {
       setBusy(false);
@@ -598,7 +720,8 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
   }
 
   function cloneVersionIntoDraft(v) {
-    setDraft({
+    if (loading || switchingAgent) return;
+    updateDraft({
       version_label: `${v.version_label}-edit-${versions.length + 1}`,
       system_prompt: v.system_prompt,
       provider: v.provider,
@@ -620,13 +743,15 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
     onNavigate('configure');
   }
 
+  const actionsDisabled = busy || loading || switchingAgent;
+
   const approvedVersionIds = new Set(auditLogs
     .filter(log => log.environment === activeDeployment?.environment && log.release_verdict === 'ALLOW')
     .map(log => log.resulting_active_version_id));
   const rollbackCandidates = versions.filter(version => !isMultiAgent(version) && approvedVersionIds.has(version.version_id) && version.version_id !== activeDeployment?.active_version_id);
   const selectedMultiAgent = isMultiAgent(versions.find(version => version.version_id === selectedCandidateId));
 
-  if (loading && !agent) {
+  if (loading && !agent && !switchingAgent) {
     return (
       <section className="panel card-padded" role="status">
         <p style={{ margin: 0 }}>Loading AgentStudio workspace...</p>
@@ -644,19 +769,8 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
             <select
               aria-label="Select Agent"
               value={selectedAgentId}
-              disabled={busy}
-              onChange={(e) => {
-                const nextId = e.target.value;
-                setSelectedAgentId(nextId);
-                setSelectedCandidateId('');
-                setPlaygroundVersionId('');
-                setCompareBaseId('');
-                setCompareCandId('');
-                setDeployResult(null);
-                setPlaygroundResult(null);
-                setDraft((prev) => ({ ...prev, system_prompt: '' }));
-                loadStudioData(false, nextId);
-              }}
+              disabled={busy || playgroundBusy}
+              onChange={(e) => selectAgent(e.target.value)}
               style={{ minHeight: '34px', padding: '4px 10px', fontSize: '13px' }}
             >
               {agents.map((agItem) => (
@@ -669,7 +783,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
           <button
             type="button"
             className="secondary"
-            disabled={busy}
+            disabled={actionsDisabled}
             onClick={() => setShowCreateAgent((prev) => !prev)}
             style={{ padding: '6px 12px', fontSize: '12.5px', minHeight: '34px' }}
           >
@@ -677,17 +791,29 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
           </button>
         </div>
         <div className="agent-context-actions">
-          <Badge tone={activeVersion ? 'success' : 'neutral'}>Active: {activeVersion?.version_label || 'N/A'}</Badge>
+          <Badge tone={activeVersion ? 'success' : 'neutral'}>
+            {switchingAgent ? 'Loading agent…' : `Active: ${activeVersion?.version_label || 'N/A'}`}
+          </Badge>
           {activeVersion?.config_hash && (
             <code className="hash-code" title={activeVersion.config_hash}>
               sha256:{activeVersion.config_hash.slice(0, 12)}
             </code>
           )}
-          <button type="button" className="secondary" onClick={() => loadStudioData()} disabled={busy}>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => loadStudioData(selectedAgentId, { showSpinner: false })}
+            disabled={actionsDisabled}
+          >
             Refresh
           </button>
         </div>
       </div>
+      {switchingAgent && (
+        <div className="notice" role="status">
+          Loading configuration, versions, and deployments for selected agent…
+        </div>
+      )}
 
       {showCreateAgent && (
         <form className="panel card-padded stack" onSubmit={handleCreateAgent} aria-label="Create new agent">
@@ -797,6 +923,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                 <div><small>Approved Eval ID</small><code>{activeDeployment?.approved_evaluation_id || 'Not reported'}</code></div>
                 <div><small>Ollama Status</small><Badge tone={providerHealth?.providers?.ollama?.healthy ? 'success' : 'warning'}>{providerHealth?.providers?.ollama?.healthy == null ? 'NOT REPORTED' : providerHealth.providers.ollama.healthy ? 'ONLINE' : 'OFFLINE'}</Badge></div>
                 <div><small>Groq Status</small><Badge tone={providerHealth?.providers?.groq?.healthy ? 'success' : 'neutral'}>{providerHealth?.providers?.groq?.configured == null ? 'NOT REPORTED' : providerHealth.providers.groq.configured ? (providerHealth.providers.groq.healthy ? 'ONLINE' : 'ERROR') : 'Credentials required'}</Badge></div>
+                <div><small>Cerebras Status</small><Badge tone={providerHealth?.providers?.cerebras?.healthy ? 'success' : 'neutral'}>{providerHealth?.providers?.cerebras?.configured == null ? 'NOT REPORTED' : providerHealth.providers.cerebras.configured ? (providerHealth.providers.cerebras.healthy ? 'ONLINE' : 'ERROR') : 'Credentials required'}</Badge></div>
               </div>
             </section>
           </div>
@@ -820,13 +947,13 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
             </header>
 
             <div className="chat-chips" aria-label="Controlled regression experiment presets">
-              <button type="button" className="chat-chip" onClick={() => applyPreset('prompt_regression')}>
+              <button type="button" className="chat-chip" disabled={actionsDisabled} onClick={() => applyPreset('prompt_regression')}>
                 Load Experiment A (Prompt Regression)
               </button>
-              <button type="button" className="chat-chip" onClick={() => applyPreset('stale_tool_adapter')}>
+              <button type="button" className="chat-chip" disabled={actionsDisabled} onClick={() => applyPreset('stale_tool_adapter')}>
                 Load Experiment B (Stale Tool Adapter Defect)
               </button>
-              <button type="button" className="chat-chip" onClick={() => applyPreset('corrected')}>
+              <button type="button" className="chat-chip" disabled={actionsDisabled} onClick={() => applyPreset('corrected')}>
                 Load Experiment C (Corrected Config)
               </button>
             </div>
@@ -838,7 +965,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                 <input
                   type="text"
                   value={draft.version_label}
-                  onChange={(e) => setDraft({ ...draft, version_label: e.target.value })}
+                  onChange={(e) => updateDraft({ ...draft, version_label: e.target.value })}
                 />
               </label>
               <label>
@@ -848,12 +975,13 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                   onChange={(e) => {
                     const nextProv = e.target.value;
                     const firstModel = (modelsData?.models || []).find((m) => m.provider === nextProv)?.id
-                      || (nextProv === 'groq' ? 'llama-3.3-70b-versatile' : 'qwen2.5:3b');
-                    setDraft({ ...draft, provider: nextProv, model_id: firstModel });
+                      || (nextProv === 'cerebras' ? 'qwen-3.8-27b' : nextProv === 'groq' ? 'openai/gpt-oss-20b' : 'qwen2.5:3b');
+                    updateDraft({ ...draft, provider: nextProv, model_id: firstModel });
                   }}
                 >
                   <option value="ollama">Ollama (Local Runtime)</option>
                   <option value="groq">Groq Cloud API (Backend Env Secret)</option>
+                  <option value="cerebras">Cerebras Cloud API (Backend Env Secret)</option>
                 </select>
               </label>
 
@@ -863,7 +991,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                   type="text"
                   list="studio-discovered-models"
                   value={draft.model_id}
-                  onChange={(e) => setDraft({ ...draft, model_id: e.target.value })}
+                  onChange={(e) => updateDraft({ ...draft, model_id: e.target.value })}
                 />
                 <datalist id="studio-discovered-models">
                   {providerModels.map((m) => (
@@ -878,7 +1006,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                 Runtime Orchestration
                 <select value={isMultiAgent(draft) ? 'multi_agent' : 'single_agent'} onChange={(e) => {
                   const mode = e.target.value;
-                  setDraft(prev => ({ ...prev, runtime_config: { ...prev.runtime_config, orchestration_mode: mode },
+                  updateDraft(prev => ({ ...prev, runtime_config: { ...prev.runtime_config, orchestration_mode: mode },
                     ...(mode === 'multi_agent' ? { adapter_mode: 'authoritative', max_tool_iterations: Math.max(2, Number(prev.max_tool_iterations) || 2) } : {}) }));
                 }}>
                   <option value="single_agent">Single agent (existing runtime)</option>
@@ -890,7 +1018,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                 <select
                   value={draft.adapter_mode}
                   disabled={isMultiAgent(draft)}
-                  onChange={(e) => setDraft({ ...draft, adapter_mode: e.target.value })}
+                  onChange={(e) => updateDraft({ ...draft, adapter_mode: e.target.value })}
                 >
                   <option value="authoritative">Authoritative Core Ledger (Production Safe)</option>
                   <option value="stale_cache_defect">Sandbox Test Defect: Stale Cache Adapter (Experiment B)</option>
@@ -905,7 +1033,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                   max="2"
                   step="0.1"
                   value={draft.temperature}
-                  onChange={(e) => setDraft({ ...draft, temperature: Number(e.target.value) })}
+                  onChange={(e) => updateDraft({ ...draft, temperature: Number(e.target.value) })}
                 />
               </label>
 
@@ -917,7 +1045,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                     min="64"
                     max="4096"
                     value={draft.max_output_tokens}
-                    onChange={(e) => setDraft({ ...draft, max_output_tokens: Number(e.target.value) })}
+                    onChange={(e) => updateDraft({ ...draft, max_output_tokens: Number(e.target.value) })}
                     title="Max output tokens"
                   />
                   <input
@@ -925,7 +1053,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                     min="1"
                     max="10"
                     value={draft.max_tool_iterations}
-                    onChange={(e) => setDraft({ ...draft, max_tool_iterations: Number(e.target.value) })}
+                    onChange={(e) => updateDraft({ ...draft, max_tool_iterations: Number(e.target.value) })}
                     title="Max tool iterations"
                   />
                   <input
@@ -933,7 +1061,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                     min="5"
                     max="180"
                     value={draft.request_timeout_seconds}
-                    onChange={(e) => setDraft({ ...draft, request_timeout_seconds: Number(e.target.value) })}
+                    onChange={(e) => updateDraft({ ...draft, request_timeout_seconds: Number(e.target.value) })}
                     title="Request timeout (s)"
                   />
                 </div>
@@ -949,7 +1077,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                   spellCheck={false}
                   aria-describedby="studio-prompt-length"
                   value={draft.system_prompt}
-                  onChange={(e) => setDraft({ ...draft, system_prompt: e.target.value })}
+                  onChange={(e) => updateDraft({ ...draft, system_prompt: e.target.value })}
                 />
                 <small id="studio-prompt-length">{Array.from(draft.system_prompt).length.toLocaleString()} / 8,000 characters · Minimum 10</small>
               </label>
@@ -971,7 +1099,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                           const next = e.target.checked
                             ? [...draft.enabled_tools, tool.name]
                             : draft.enabled_tools.filter((t) => t !== tool.name);
-                          setDraft({ ...draft, enabled_tools: next });
+                          updateDraft({ ...draft, enabled_tools: next });
                         }}
                       />
                       <div>
@@ -985,13 +1113,13 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
             </div>
 
             <div className="form-actions" style={{ marginTop: '20px', flexWrap: 'wrap' }}>
-              <button type="button" className="secondary" disabled={busy} onClick={saveImmutableCandidate}>
+              <button type="button" className="secondary" disabled={actionsDisabled} onClick={saveImmutableCandidate}>
                 Save Immutable Candidate
               </button>
               <button
                 type="button"
                 className="secondary"
-                disabled={busy}
+                disabled={actionsDisabled}
                 onClick={async () => {
                   const created = await saveImmutableCandidate();
                   if (created) onNavigate('playground');
@@ -1002,7 +1130,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
               <button
                 type="button"
                 className="primary"
-                disabled={busy || isMultiAgent(draft)}
+                disabled={actionsDisabled || isMultiAgent(draft)}
                 onClick={async () => {
                   if (isMultiAgent(draft)) return;
                   const created = await saveImmutableCandidate();
@@ -1053,7 +1181,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
       {view === 'models' && (
         <div className="stack">
           <div className="grid-two">
-            {['ollama', 'groq'].map((prov) => {
+            {['ollama', 'groq', 'cerebras'].map((prov) => {
               const info = providerHealth?.providers?.[prov];
               const provModels = (modelsData?.models || []).filter((m) => m.provider === prov);
               return (
@@ -1152,7 +1280,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                 Target Immutable Version
                 <select
                   value={playgroundVersionId}
-                  disabled={playgroundBusy}
+                  disabled={playgroundBusy || actionsDisabled}
                   onChange={(e) => { setPlaygroundVersionId(e.target.value); setPlaygroundResult(null); }}
                 >
                   {versions.map((v) => (
@@ -1169,7 +1297,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                   'Check refund status for REF-T014 on ACC1001.',
                   'Show my recent transactions for ACC1001.',
                 ].map((q) => (
-                  <button key={q} type="button" className="chat-chip" onClick={() => setPlaygroundInput(q)}>
+                  <button key={q} type="button" className="chat-chip" disabled={playgroundBusy || actionsDisabled} onClick={() => setPlaygroundInput(q)}>
                     {q}
                   </button>
                 ))}
@@ -1183,7 +1311,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                   onChange={(e) => setPlaygroundInput(e.target.value)}
                 />
               </label>
-              <button type="submit" className="primary" disabled={playgroundBusy}>
+              <button type="submit" className="primary" disabled={playgroundBusy || actionsDisabled}>
                 {playgroundBusy ? 'Running Live Inference...' : 'Execute in Playground'}
               </button>
             </form>
@@ -1271,12 +1399,13 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                       </td>
                       <td>
                         <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                          <button type="button" className="secondary" onClick={() => cloneVersionIntoDraft(v)}>
+                          <button type="button" className="secondary" disabled={actionsDisabled} onClick={() => cloneVersionIntoDraft(v)}>
                             Clone to Draft
                           </button>
                           <button
                             type="button"
                             className="secondary"
+                            disabled={actionsDisabled}
                             onClick={() => {
                               setSelectedCandidateId(v.version_id);
                               onNavigate('deployments');
@@ -1317,7 +1446,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                   ))}
                 </select>
               </label>
-              <button type="button" className="primary" onClick={handleCompareVersions} disabled={busy}>
+              <button type="button" className="primary" onClick={handleCompareVersions} disabled={actionsDisabled || !compareBaseId || !compareCandId}>
                 Compare Configs
               </button>
             </div>
@@ -1384,7 +1513,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                   <button
                     type="button"
                     className="secondary"
-                    disabled={busy || !selectedCandidateId}
+                    disabled={actionsDisabled || !selectedCandidateId}
                     onClick={() => handleEvaluateOnly(selectedCandidateId)}
                   >
                     Evaluate Only (Release Gate)
@@ -1393,7 +1522,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                     type="button"
                     className="primary"
                     disabled={
-                      busy
+                      actionsDisabled
                       || !selectedCandidateId
                       || selectedMultiAgent
                       || (deployResult && ['BLOCK', 'REVIEW'].includes(String(deployResult.release_verdict || '').toUpperCase()) && deployResult.candidate_version_id === selectedCandidateId)
@@ -1441,7 +1570,7 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
                   />
                 </label>
                 {rollbackCandidates.length === 0 && <small>No previous approval was found in the returned audit records.</small>}
-                <button type="button" className="secondary" disabled={busy || !rollbackReason.trim() || !rollbackCandidates.some(version => version.version_id === rollbackTargetId)} onClick={handleRollback}>
+                <button type="button" className="secondary" disabled={actionsDisabled || !rollbackReason.trim() || !rollbackCandidates.some(version => version.version_id === rollbackTargetId)} onClick={handleRollback}>
                   Execute Audited Rollback
                 </button>
               </div>
