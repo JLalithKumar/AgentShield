@@ -3,9 +3,8 @@ services:
     image: postgres:16-alpine
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-agentshield}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-agentshield_secure_pass}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env or environment}
       POSTGRES_DB: ${POSTGRES_DB:-agentshield}
-
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -14,14 +13,24 @@ services:
       timeout: 5s
       retries: 5
     restart: unless-stopped
+
   backend:
     build:
       context: .
       dockerfile: backend/Dockerfile
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "127.0.0.1:8000:8000"
     environment:
-      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-agentshield}:${POSTGRES_PASSWORD:-agentshield_secure_pass}@db:5432/${POSTGRES_DB:-agentshield}
-      ENABLE_LIVE_LLM: "false"
-      AGENTSHIELD_LIVE_LLM: "false"
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-agentshield}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env or environment}@db:5432/${POSTGRES_DB:-agentshield}
+      ENABLE_LIVE_LLM: ${ENABLE_LIVE_LLM:-false}
+      AGENTSHIELD_LIVE_LLM: ${AGENTSHIELD_LIVE_LLM:-false}
+      LLM_DEFAULT_PROVIDER: ${LLM_DEFAULT_PROVIDER:-ollama}
+      OLLAMA_BASE_URL: ${OLLAMA_BASE_URL:-http://host.docker.internal:11434}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-qwen2.5:3b}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      GROQ_MODEL: ${GROQ_MODEL:-openai/gpt-oss-20b}
       COOKIE_SECURE: "false"
       COOKIE_SAMESITE: "lax"
       RATE_LIMIT_LOGIN_MAX: "10"
@@ -47,7 +56,7 @@ services:
       backend:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "wget", "--spider", "http://localhost:3000"]
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000"]
       interval: 10s
       timeout: 5s
       retries: 3

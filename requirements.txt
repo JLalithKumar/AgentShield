@@ -8,3 +8,4 @@ sqlalchemy
 argon2-cffi
 psycopg2-binary
 alembic
+opentelemetry-api>=1.44.0,<1.46.0

@@ -1,57 +1,72 @@
+import os
 import sys
+from threading import Event
 from pathlib import Path
 
 repo_root = Path(__file__).resolve().parent.parent
 if str(repo_root) not in sys.path:
     sys.path.insert(0, str(repo_root))
 
-from typing import Optional
+# Set a safe default before importing any application module. All database-backed
+# fixtures below use their own temporary SQLite files, including application startup.
+os.environ["APP_ENV"] = "test"
+os.environ["AGENT_DEFAULT_ENVIRONMENT"] = "sandbox"
+os.environ["DATABASE_URL"] = "sqlite:///:memory:"
+
 import pytest
-from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import NullPool
+from sqlalchemy.engine import URL
 
 from backend.app.main import app
-from backend.app.database.session import Base, get_db
-from backend.app.database import models  # Ensure all models are registered on Base
+from backend.app.database import session as database
 from backend.app.banking.simulator import banking_simulator
 
-# In-memory test database with StaticPool so all connections share the same memory database
-SQLALCHEMY_DATABASE_URL = "sqlite:///:memory:"
-
-engine = create_engine(
-    SQLALCHEMY_DATABASE_URL,
-    connect_args={"check_same_thread": False},
-    poolclass=StaticPool
-)
-TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
-
+# A separate temporary SQLite file per test permits independent DBAPI connections.
+# Never share one in-memory connection or ORM Session across API/worker threads.
 @pytest.fixture(scope="function")
-def db():
-    """Create fresh tables for every test function."""
-    Base.metadata.create_all(bind=engine)
-    session = TestingSessionLocal()
+def db(tmp_path, monkeypatch):
+    from backend.app.services import evaluation_service
+
+    test_url = URL.create("sqlite", database=str(tmp_path / "agentshield-test.sqlite3"))
+    engine = create_engine(
+        test_url,
+        connect_args={"check_same_thread": False, "timeout": 30},
+        poolclass=NullPool,
+    )
+    with engine.connect() as connection:
+        connection.exec_driver_sql("PRAGMA journal_mode=WAL")
+        connection.commit()
+    database.Base.metadata.create_all(bind=engine)
+    testing_session = sessionmaker(autocommit=False, autoflush=False, bind=engine)
+    monkeypatch.setattr(database, "engine", engine)
+    monkeypatch.setattr(database, "SessionLocal", testing_session)
+    monkeypatch.setattr(database, "_db_initialized", False)
+
+    # Lifespans and direct service tests use the same worker ownership and database.
+    monkeypatch.setattr(evaluation_service, "_ACTIVE_EXECUTOR", None)
+    monkeypatch.setattr(evaluation_service, "_SHUTDOWN_REQUESTED", Event())
+    monkeypatch.setattr(evaluation_service, "_CANCEL_FLAGS", {})
+    evaluation_service.prepare_evaluation_workers()
+    session = testing_session()
     try:
         yield session
     finally:
+        # Release any test-thread transaction before waiting for worker commits.
         session.close()
-        Base.metadata.drop_all(bind=engine)
+        try:
+            evaluation_service.shutdown_evaluation_workers()
+        finally:
+            database.dispose_db()
+
 
 @pytest.fixture(scope="function")
 def client(db):
-    """FastAPI TestClient with overridden database and mock CAPTCHA dependencies."""
-    def override_get_db():
-        try:
-            yield db
-        finally:
-            pass
-
-    app.dependency_overrides[get_db] = override_get_db
+    """Run the actual lifespan and request dependencies on the same test engine."""
     with TestClient(app) as test_client:
         yield test_client
-    app.dependency_overrides.clear()
 
 
 @pytest.fixture(autouse=True)

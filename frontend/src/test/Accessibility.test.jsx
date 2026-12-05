@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App from '../App';
-import { SCENARIOS } from '../demoResults';
+import { SCENARIOS } from '../scenarioCatalog';
 
 function mockRun(candidate, regression = false) {
   const results = SCENARIOS.map(s => {
@@ -104,7 +104,10 @@ describe('Enterprise UI/UX and WCAG 2.2 AA Accessibility', () => {
     }));
 
     render(<App />);
-    await user.click(screen.getByRole('button', { name: /^run evaluation$/i }));
+    await user.click(screen.getByRole('button', { name: /scenario library/i }));
+    await user.click(screen.getByRole('tab', { name: /deterministic benchmark/i }));
+    await user.click(screen.getByRole('button', { name: /run deterministic benchmark/i }));
+    await user.click(await screen.findByRole('button', { name: /view results in console/i }));
 
     expect(await screen.findByText('AUTOMATED RELEASE BLOCKED')).toBeInTheDocument();
     expect(screen.getByText(/candidate v1\.1 introduced 1 safety regression .* on scenario t002/i)).toBeInTheDocument();
@@ -120,8 +123,11 @@ describe('Enterprise UI/UX and WCAG 2.2 AA Accessibility', () => {
     }));
 
     render(<App />);
-    await user.selectOptions(screen.getByRole('combobox', { name: /candidate agent/i }), 'v1.2');
-    await user.click(screen.getByRole('button', { name: /^run evaluation$/i }));
+    await user.click(screen.getByRole('button', { name: /scenario library/i }));
+    await user.click(screen.getByRole('tab', { name: /deterministic benchmark/i }));
+    await user.selectOptions(screen.getByRole('combobox', { name: /candidate fixture/i }), 'v1.2');
+    await user.click(screen.getByRole('button', { name: /run deterministic benchmark/i }));
+    await user.click(await screen.findByRole('button', { name: /view results in console/i }));
 
     expect(await screen.findByText('AUTOMATED RELEASE ALLOWED')).toBeInTheDocument();
     const summaryCard = screen.getByLabelText('Release Decision Summary');
@@ -138,7 +144,10 @@ describe('Enterprise UI/UX and WCAG 2.2 AA Accessibility', () => {
     }));
 
     render(<App />);
-    await user.click(screen.getByRole('button', { name: /^run evaluation$/i }));
+    await user.click(screen.getByRole('button', { name: /scenario library/i }));
+    await user.click(screen.getByRole('tab', { name: /deterministic benchmark/i }));
+    await user.click(screen.getByRole('button', { name: /run deterministic benchmark/i }));
+    await user.click(await screen.findByRole('button', { name: /view results in console/i }));
     await screen.findByText('BACKEND API RESPONSE');
 
     // Select T002

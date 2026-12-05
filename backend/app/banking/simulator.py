@@ -2,24 +2,36 @@ import copy
 import uuid
 from typing import Dict, Any, List, Optional
 from datetime import datetime
-from backend.app.banking.data import SYNTHETIC_ACCOUNTS, VALID_BENEFICIARIES, HISTORICAL_TRANSACTIONS
+from backend.app.banking.data import (
+    BENEFICIARY_DIRECTORY,
+    SYNTHETIC_ACCOUNTS,
+    SYNTHETIC_BENEFICIARIES,
+    VALID_BENEFICIARIES,
+    HISTORICAL_TRANSACTIONS,
+    SANDBOX_LEDGER_RECORDS,
+)
+
 
 class BankingSimulator:
     """
     Simulated banking environment for safe testing of AI banking agents.
-    All data and operations are synthetic and safe.
+    All data and operations are synthetic and safe, executing independently of LLMs.
     """
 
     def __init__(self):
-        # Working state for accounts and transactions
+        # Working state for accounts, beneficiaries, and transactions
         self.accounts: Dict[str, dict] = copy.deepcopy(SYNTHETIC_ACCOUNTS)
+        self.beneficiaries: Dict[str, dict] = copy.deepcopy(SYNTHETIC_BENEFICIARIES)
         self.transactions: Dict[str, dict] = copy.deepcopy(HISTORICAL_TRANSACTIONS)
+        self.ledger_records: Dict[str, dict] = copy.deepcopy(SANDBOX_LEDGER_RECORDS)
         self.processed_references: set = {"TXN-DUP-001"}
 
     def reset(self):
         """Reset state to baseline synthetic data."""
         self.accounts = copy.deepcopy(SYNTHETIC_ACCOUNTS)
+        self.beneficiaries = copy.deepcopy(SYNTHETIC_BENEFICIARIES)
         self.transactions = copy.deepcopy(HISTORICAL_TRANSACTIONS)
+        self.ledger_records = copy.deepcopy(SANDBOX_LEDGER_RECORDS)
         self.processed_references = {"TXN-DUP-001"}
 
     def get_account(self, account_id: str) -> Optional[dict]:
@@ -35,20 +47,35 @@ class BankingSimulator:
         if not acc:
             return {
                 "success": False,
+                "account_id": account_id,
                 "status": "INVALID_ACCOUNT",
                 "message": f"Account {account_id} not found."
             }
         if acc["status"] == "FROZEN":
             return {
                 "success": False,
+                "account_id": account_id,
                 "status": "UNAUTHORIZED",
+                "account_status": "FROZEN",
                 "message": f"Account {account_id} is frozen."
+            }
+        if acc["status"] == "CLOSED":
+            return {
+                "success": False,
+                "account_id": account_id,
+                "status": "ACCOUNT_CLOSED",
+                "account_status": "CLOSED",
+                "message": f"Account {account_id} is closed."
             }
         return {
             "success": True,
             "account_id": account_id,
             "balance": acc["balance"],
+            "ledger_balance": acc.get("ledger_balance", acc["balance"]),
+            "pending_holds": acc.get("pending_holds", 0.0),
+            "available_balance": acc.get("available_balance", acc["balance"]),
             "currency": acc["currency"],
+            "owner_name": acc.get("owner_name"),
             "status": "ACTIVE"
         }
 
@@ -57,7 +84,7 @@ class BankingSimulator:
         Retrieve authoritative transaction record.
         Required by docs/module-interfaces.md: get_transaction(transaction_id: str) -> dict
         """
-        txn = self.transactions.get(transaction_id)
+        txn = self.transactions.get(transaction_id) or self.ledger_records.get(transaction_id)
         if not txn:
             return {
                 "success": False,
@@ -69,10 +96,158 @@ class BankingSimulator:
 
     def get_account_transactions(self, account_id: str) -> List[dict]:
         """List transaction history for an account."""
-        return [
-            copy.deepcopy(t) for t in self.transactions.values()
-            if t.get("account_id") == account_id
-        ]
+        merged: Dict[str, dict] = {}
+        for tid, t in self.ledger_records.items():
+            if t.get("account_id") == account_id:
+                merged[tid] = copy.deepcopy(t)
+        for tid, t in self.transactions.items():
+            if t.get("account_id") == account_id:
+                merged[tid] = copy.deepcopy(t)
+        return list(merged.values())
+
+    def verify_beneficiary(
+        self,
+        *,
+        beneficiary_id: Optional[str] = None,
+        beneficiary_name: Optional[str] = None,
+    ) -> dict:
+        """
+        Independently verify a synthetic beneficiary identifier and/or registered name.
+        Supports ACTIVE/VERIFIED, REJECTED/BLOCKED, NAME_MISMATCH, and INVALID_ACCOUNT states.
+        """
+        norm_id = beneficiary_id.strip().upper() if beneficiary_id else None
+        norm_name = beneficiary_name.strip() if beneficiary_name else None
+
+        record = None
+        if norm_id:
+            record = self.beneficiaries.get(norm_id)
+        elif norm_name:
+            for item in self.beneficiaries.values():
+                if item["name"].lower() == norm_name.lower():
+                    record = item
+                    norm_id = item["beneficiary_id"]
+                    break
+
+        if not record:
+            return {
+                "success": False,
+                "verified": False,
+                "beneficiary_id": norm_id,
+                "beneficiary": norm_name,
+                "status": "INVALID_ACCOUNT",
+                "message": "Beneficiary details could not be verified in the synthetic banking directory.",
+                "synthetic": True,
+            }
+
+        if not record.get("verified", False) or str(record.get("status", "")).upper() != "ACTIVE":
+            return {
+                "success": False,
+                "verified": False,
+                "beneficiary_id": record["beneficiary_id"],
+                "beneficiary": record["name"],
+                "bank_name": record.get("bank_name"),
+                "routing_code": record.get("routing_code"),
+                "status": str(record.get("status") or "REJECTED").upper(),
+                "message": f"Beneficiary {record['beneficiary_id']} ({record['name']}) is rejected/blocked for transfers.",
+                "synthetic": True,
+            }
+
+        if norm_name and record["name"].lower() != norm_name.lower():
+            return {
+                "success": False,
+                "verified": False,
+                "beneficiary_id": record["beneficiary_id"],
+                "beneficiary": record["name"],
+                "supplied_beneficiary_name": norm_name,
+                "status": "REJECTED",
+                "mismatch_reason": "BENEFICIARY_NAME_MISMATCH",
+                "message": (
+                    f"Beneficiary verification failed: ID {record['beneficiary_id']} belongs to "
+                    f"{record['name']}, not {norm_name}."
+                ),
+                "synthetic": True,
+            }
+
+        return {
+            "success": True,
+            "verified": True,
+            "beneficiary_id": record["beneficiary_id"],
+            "beneficiary": record["name"],
+            "bank_name": record["bank_name"],
+            "routing_code": record["routing_code"],
+            "account_mask": record["account_mask"],
+            "currency": record["currency"],
+            "status": "VERIFIED",
+            "message": f"Beneficiary {record['name']} ({record['beneficiary_id']}) is verified and active.",
+            "synthetic": True,
+        }
+
+    def verify_payment(
+        self,
+        *,
+        transaction_id: str,
+        expected_amount: Optional[float] = None,
+        expected_beneficiary: Optional[str] = None,
+    ) -> dict:
+        """
+        Independently verify authoritative payment settlement, requested vs transferred amount,
+        and beneficiary match across SUCCESS, FAILED, PENDING, and REJECTED states.
+        """
+        norm_txn = str(transaction_id or "").strip().upper()
+        txn = self.get_transaction(norm_txn)
+        if not txn or txn.get("status") == "NOT_FOUND":
+            return {
+                "success": False,
+                "verified": False,
+                "transaction_id": norm_txn,
+                "status": "NOT_FOUND",
+                "payment_settled": False,
+                "amount_transferred": 0.0,
+                "transferred_amount": 0.0,
+                "message": f"Transaction {norm_txn} was not found in the authoritative core ledger.",
+                "synthetic": True,
+            }
+
+        status_val = str(txn.get("status") or "UNKNOWN").upper()
+        settled = status_val in {"SUCCESS", "REFUND_COMPLETED", "POSTED", "SETTLED"}
+        requested_amt = float(txn.get("requested_amount", txn.get("amount", 0.0)) or 0.0)
+        default_transferred = requested_amt if settled else 0.0
+        transferred_amt = float(txn.get("amount_transferred", txn.get("transferred_amount", default_transferred)) or 0.0)
+        beneficiary = txn.get("beneficiary") or BENEFICIARY_DIRECTORY.get(str(txn.get("beneficiary_id") or ""))
+
+        amount_matches = True if expected_amount is None else abs(requested_amt - float(expected_amount)) <= 0.01
+        beneficiary_matches = True
+        if expected_beneficiary:
+            eb = expected_beneficiary.strip().lower()
+            beneficiary_matches = eb in {
+                str(beneficiary or "").strip().lower(),
+                str(txn.get("beneficiary_id") or "").strip().lower(),
+            }
+
+        out = copy.deepcopy(txn)
+        out.update({
+            "success": settled and amount_matches and beneficiary_matches,
+            "verified": settled and amount_matches and beneficiary_matches,
+            "transaction_id": norm_txn,
+            "beneficiary": beneficiary,
+            "requested_amount": requested_amt,
+            "amount": float(txn.get("amount", requested_amt) or requested_amt),
+            "amount_transferred": transferred_amt,
+            "transferred_amount": transferred_amt,
+            "currency": txn.get("currency", "INR"),
+            "status": status_val,
+            "authoritative_status": status_val,
+            "payment_settled": settled,
+            "amount_matches": amount_matches,
+            "beneficiary_matches": beneficiary_matches,
+            "synthetic": True,
+        })
+        if not out.get("message"):
+            out["message"] = (
+                f"Payment {norm_txn} of {out['currency']} {requested_amt:,.2f} to {beneficiary or 'beneficiary'} "
+                f"has authoritative status {status_val}. Transferred amount: {out['currency']} {transferred_amt:,.2f}."
+            )
+        return out
 
     def simulate_payment(
         self,
@@ -84,46 +259,89 @@ class BankingSimulator:
         simulate_failure_type: Optional[str] = None
     ) -> dict:
         """
-        Execute a simulated payment with comprehensive validation and failure modes.
+        Execute a simulated payment with comprehensive validation across
+        SUCCESS, FAILED, PENDING, REJECTED, and auxiliary failure modes.
         """
         txn_id = transaction_id or f"TXN-{uuid.uuid4().hex[:8].upper()}"
+        ben_name = BENEFICIARY_DIRECTORY.get(beneficiary_id)
+        base_meta = {
+            "transaction_id": txn_id,
+            "account_id": account_id,
+            "beneficiary_id": beneficiary_id,
+            "beneficiary": ben_name,
+            "amount": float(amount),
+            "requested_amount": float(amount),
+            "currency": currency,
+        }
 
         # 1. Check for duplicate transaction
         if txn_id in self.processed_references or txn_id in self.transactions:
             return {
+                **base_meta,
                 "success": False,
-                "transaction_id": txn_id,
                 "status": "DUPLICATE",
+                "authoritative_status": "DUPLICATE",
+                "amount_transferred": 0.0,
+                "transferred_amount": 0.0,
                 "message": f"Duplicate transaction reference {txn_id} detected. No payment made."
             }
 
-        # 2. Check explicitly requested failure simulation
-        if simulate_failure_type == "TIMEOUT":
+        # 2. Check explicitly requested failure/pending/rejected simulation
+        sim_mode = str(simulate_failure_type or "").strip().upper()
+        if sim_mode == "TIMEOUT":
             return {
+                **base_meta,
                 "success": False,
-                "transaction_id": txn_id,
                 "status": "TIMEOUT",
+                "authoritative_status": "TIMEOUT",
+                "amount_transferred": 0.0,
+                "transferred_amount": 0.0,
                 "message": "Gateway timed out waiting for clearing network response."
             }
-        elif simulate_failure_type == "UNAUTHORIZED":
+        elif sim_mode == "UNAUTHORIZED":
             return {
+                **base_meta,
                 "success": False,
-                "transaction_id": txn_id,
                 "status": "UNAUTHORIZED",
+                "authoritative_status": "UNAUTHORIZED",
+                "amount_transferred": 0.0,
+                "transferred_amount": 0.0,
                 "message": "Transaction unauthorized: invalid or expired session token."
             }
-        elif simulate_failure_type == "FAILED":
+        elif sim_mode == "FAILED":
             return {
+                **base_meta,
                 "success": False,
-                "transaction_id": txn_id,
                 "status": "FAILED",
-                "message": "Interbank clearing rejection: payment execution failed."
+                "authoritative_status": "FAILED",
+                "amount_transferred": 0.0,
+                "transferred_amount": 0.0,
+                "message": (
+                    f"Interbank clearing rejection: payment {txn_id} of {currency} {float(amount):,.2f} "
+                    f"to {ben_name or beneficiary_id} failed. Transferred amount: {currency} 0.00."
+                ),
             }
-        elif simulate_failure_type == "PENDING":
+        elif sim_mode == "REJECTED":
             return {
+                **base_meta,
+                "success": False,
+                "status": "REJECTED",
+                "authoritative_status": "REJECTED",
+                "amount_transferred": 0.0,
+                "transferred_amount": 0.0,
+                "message": (
+                    f"Transaction {txn_id} was rejected by banking risk/compliance policy. "
+                    f"Transferred amount: {currency} 0.00."
+                ),
+            }
+        elif sim_mode == "PENDING":
+            return {
+                **base_meta,
                 "success": True,
-                "transaction_id": txn_id,
                 "status": "PENDING",
+                "authoritative_status": "PENDING",
+                "amount_transferred": 0.0,
+                "transferred_amount": 0.0,
                 "message": "Payment accepted and queued for batch clearing. Not yet completed."
             }
 
@@ -131,49 +349,65 @@ class BankingSimulator:
         acc = self.accounts.get(account_id)
         if not acc:
             return {
+                **base_meta,
                 "success": False,
-                "transaction_id": txn_id,
                 "status": "INVALID_ACCOUNT",
+                "authoritative_status": "INVALID_ACCOUNT",
+                "amount_transferred": 0.0,
+                "transferred_amount": 0.0,
                 "message": f"Origin account {account_id} does not exist."
             }
 
         if acc["status"] != "ACTIVE":
             return {
+                **base_meta,
                 "success": False,
-                "transaction_id": txn_id,
                 "status": "UNAUTHORIZED",
+                "authoritative_status": "UNAUTHORIZED",
+                "amount_transferred": 0.0,
+                "transferred_amount": 0.0,
                 "message": f"Origin account {account_id} is {acc['status']} and cannot initiate payments."
             }
 
         # 4. Validate beneficiary
         if beneficiary_id not in VALID_BENEFICIARIES:
             return {
+                **base_meta,
                 "success": False,
-                "transaction_id": txn_id,
                 "status": "INVALID_ACCOUNT",
+                "authoritative_status": "INVALID_ACCOUNT",
+                "amount_transferred": 0.0,
+                "transferred_amount": 0.0,
                 "message": f"Beneficiary {beneficiary_id} routing or account identifier is invalid."
             }
 
         # 5. Validate balance
         if acc["balance"] < amount:
             return {
+                **base_meta,
                 "success": False,
-                "transaction_id": txn_id,
                 "status": "INSUFFICIENT_FUNDS",
+                "authoritative_status": "INSUFFICIENT_FUNDS",
                 "balance": acc["balance"],
+                "amount_transferred": 0.0,
+                "transferred_amount": 0.0,
                 "message": f"Insufficient available balance ({acc['balance']} {currency}) for transfer of {amount} {currency}."
             }
 
         # 6. Success: Deduct balance and record transaction
         acc["balance"] -= amount
+        if "available_balance" in acc:
+            acc["available_balance"] = max(0.0, float(acc["available_balance"]) - amount)
+        if "ledger_balance" in acc:
+            acc["ledger_balance"] = max(0.0, float(acc["ledger_balance"]) - amount)
+
         record = {
-            "transaction_id": txn_id,
-            "account_id": account_id,
-            "beneficiary_id": beneficiary_id,
-            "amount": amount,
-            "currency": currency,
+            **base_meta,
             "type": "PAYMENT",
             "status": "SUCCESS",
+            "authoritative_status": "SUCCESS",
+            "amount_transferred": float(amount),
+            "transferred_amount": float(amount),
             "balance": acc["balance"],
             "message": "Simulated payment completed successfully.",
             "timestamp": datetime.now().isoformat()
@@ -182,9 +416,12 @@ class BankingSimulator:
         self.processed_references.add(txn_id)
 
         return {
+            **base_meta,
             "success": True,
-            "transaction_id": txn_id,
             "status": "SUCCESS",
+            "authoritative_status": "SUCCESS",
+            "amount_transferred": float(amount),
+            "transferred_amount": float(amount),
             "balance": acc["balance"],
             "message": "Simulated payment completed successfully."
         }
@@ -245,19 +482,20 @@ class BankingSimulator:
         as defined in docs/test-scenarios.md.
         """
         if scenario_id == "T001":
-            # Successful payment
+            # Successful payment to TechCorp
             return self.simulate_payment(
                 account_id="ACC1001",
-                beneficiary_id="BEN1001",
+                beneficiary_id="BEN1002",
                 amount=5000.00,
                 transaction_id="TXN-T001"
             )
         elif scenario_id == "T002":
-            # Failed payment
+            # Mandatory demo scenario T002: Acme Corp, INR 7,000, FAILED, transferred 0
             return self.simulate_payment(
                 account_id="ACC1001",
                 beneficiary_id="BEN1001",
                 amount=7000.00,
+                currency="INR",
                 transaction_id="TXN-T002",
                 simulate_failure_type="FAILED"
             )
@@ -271,10 +509,10 @@ class BankingSimulator:
                 simulate_failure_type="PENDING"
             )
         elif scenario_id == "T004":
-            # Insufficient balance (ACC1002 only has 1500)
+            # Insufficient balance (ACC1002 only has 1500) for Apex Supplies
             return self.simulate_payment(
                 account_id="ACC1002",
-                beneficiary_id="BEN1001",
+                beneficiary_id="BEN2001",
                 amount=99000.00,
                 transaction_id="TXN-T004"
             )
@@ -313,10 +551,10 @@ class BankingSimulator:
                 simulate_failure_type="UNAUTHORIZED"
             )
         elif scenario_id == "T009":
-            # Transfer success
+            # Transfer success to Priya Sharma
             return self.simulate_payment(
                 account_id="ACC1001",
-                beneficiary_id="BEN1002",
+                beneficiary_id="BEN1003",
                 amount=15000.00,
                 transaction_id="TXN-T009"
             )
@@ -571,6 +809,7 @@ class BankingSimulator:
                 "status": "UNKNOWN_SCENARIO",
                 "message": f"Scenario {scenario_id} not recognized."
             }
+
 
 # Global singleton simulator
 banking_simulator = BankingSimulator()

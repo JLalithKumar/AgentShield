@@ -1,33 +1,14 @@
-/**
- * High-craft static SVG architectural security illustration.
- * Serves as:
- * 1. Immediate placeholder while the lazy Three.js canvas loads
- * 2. Fallback when WebGL is unavailable, initialization fails, or reduced motion is preferred
- * 3. Compact emblem on narrow mobile screens
- */
 export default function AuthSceneFallback({ variant = 'desktop', reason = 'static' }) {
   if (variant === 'compact') {
     return (
       <div className="auth-compact-shield" aria-hidden="true">
         <svg viewBox="0 0 48 48" width="44" height="44" fill="none">
-          <circle cx="24" cy="24" r="21" stroke="#CBD5E1" strokeWidth="1" strokeDasharray="3 3" />
-          <path
-            d="M24 6L38 11.5V22.5C38 31.2 31.9 38.4 24 41.5C16.1 38.4 10 31.2 10 22.5V11.5L24 6Z"
-            fill="#E0E7FF"
-            stroke="#4338CA"
-            strokeWidth="1.6"
-          />
-          <path
-            d="M24 10L34 14V22.5C34 29 29.6 34.4 24 37C18.4 34.4 14 29 14 22.5V14L24 10Z"
-            fill="#4338CA"
-          />
-          <path
-            d="M19.2 23.8L22.5 27.1L29.2 20.2"
-            stroke="#FFFFFF"
-            strokeWidth="2.3"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
+          <circle cx="24" cy="24" r="21" fill="#EEF2FF" stroke="#4F46E5" strokeOpacity="0.4" strokeWidth="1.5" />
+          <rect x="13" y="13" width="22" height="16" rx="8" fill="#FFFFFF" stroke="#94A3B8" strokeWidth="1.2" />
+          <rect x="16" y="17" width="16" height="8" rx="4" fill="#0F172A" />
+          <circle cx="20.5" cy="21" r="1.8" fill="#06B6D4" />
+          <circle cx="27.5" cy="21" r="1.8" fill="#06B6D4" />
+          <path d="M16 33 C16 30, 32 30, 32 33 V36 H16 Z" fill="#4F46E5" />
         </svg>
       </div>
     );
@@ -40,98 +21,51 @@ export default function AuthSceneFallback({ variant = 'desktop', reason = 'stati
       data-fallback-reason={reason}
       aria-hidden="true"
     >
-      <svg
-        className="auth-fallback-svg"
-        viewBox="0 0 420 340"
-        fill="none"
-        xmlns="http://www.w3.org/2000/svg"
-      >
+      <svg className="auth-fallback-svg" viewBox="0 0 400 280" fill="none" xmlns="http://www.w3.org/2000/svg">
         <defs>
-          <radialGradient id="authShieldHalo" cx="50%" cy="48%" r="48%">
-            <stop offset="0%" stopColor="#6366F1" stopOpacity="0.16" />
-            <stop offset="65%" stopColor="#E0E7FF" stopOpacity="0.18" />
-            <stop offset="100%" stopColor="#F8FAFC" stopOpacity="0" />
+          <radialGradient id="authHalo" cx="50%" cy="54%" r="46%">
+            <stop offset="0%" stopColor="#E0E7FF" stopOpacity="0.88" />
+            <stop offset="60%" stopColor="#EEF2FF" stopOpacity="0.4" />
+            <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
           </radialGradient>
-          <linearGradient id="authShieldOuter" x1="140" y1="68" x2="280" y2="262" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#FFFFFF" />
-            <stop offset="100%" stopColor="#E0E7FF" />
+          <linearGradient id="authBody" x1="0%" y1="0%" x2="100%" y2="100%">
+            <stop offset="0%" stopColor="#334155" />
+            <stop offset="55%" stopColor="#1E293B" />
+            <stop offset="100%" stopColor="#0F172A" />
           </linearGradient>
-          <linearGradient id="authShieldCore" x1="162" y1="88" x2="258" y2="246" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stopColor="#4338CA" />
-            <stop offset="100%" stopColor="#312E81" />
+          <linearGradient id="authPedestalRing" x1="0%" y1="0%" x2="100%" y2="0%">
+            <stop offset="0%" stopColor="#4F46E5" />
+            <stop offset="50%" stopColor="#38BDF8" />
+            <stop offset="100%" stopColor="#6366F1" />
           </linearGradient>
         </defs>
 
-        {/* Soft calibrated studio halo & shadow */}
-        <circle cx="210" cy="164" r="142" fill="url(#authShieldHalo)" />
-        <ellipse cx="210" cy="292" rx="78" ry="12" fill="#4338CA" fillOpacity="0.10" />
+        <rect width="400" height="280" fill="url(#authHalo)" />
 
-        {/* Inclined architectural orbital rings */}
-        <g transform="rotate(-14 210 164)">
-          <ellipse
-            cx="210"
-            cy="164"
-            rx="156"
-            ry="54"
-            stroke="#6366F1"
-            strokeOpacity="0.45"
-            strokeWidth="1.25"
-          />
-          <circle cx="58" cy="152" r="5" fill="#4338CA" />
-          <circle cx="362" cy="176" r="5" fill="#6366F1" />
-        </g>
+        {/* Subtle floor perspective ellipse */}
+        <ellipse cx="200" cy="222" rx="145" ry="34" fill="#CBD5E1" fillOpacity="0.35" stroke="#94A3B8" strokeOpacity="0.45" strokeWidth="1" />
 
-        <g transform="rotate(18 210 164)">
-          <ellipse
-            cx="210"
-            cy="164"
-            rx="142"
-            ry="48"
-            stroke="#94A3B8"
-            strokeOpacity="0.55"
-            strokeWidth="1.1"
-            strokeDasharray="4 4"
-          />
-          <circle cx="90" cy="132" r="4.5" fill="#4338CA" />
-          <circle cx="330" cy="196" r="4.5" fill="#15803D" />
-        </g>
+        {/* Anodized titanium & graphite pedestal platform */}
+        <ellipse cx="200" cy="212" rx="92" ry="22" fill="#94A3B8" stroke="#64748B" strokeWidth="1.5" />
+        <ellipse cx="200" cy="206" rx="82" ry="18" fill="#1E293B" stroke="url(#authPedestalRing)" strokeWidth="4" />
 
-        {/* Precision concentric calibration circle */}
-        <circle cx="210" cy="164" r="98" stroke="#CBD5E1" strokeWidth="1" strokeDasharray="3 5" />
+        {/* Soft protective optical enclosure arc */}
+        <path d="M126 196 V94 C126 60, 274 60, 274 94 V196" fill="#E0F2FE" fillOpacity="0.22" stroke="#94A3B8" strokeWidth="1.2" />
 
-        {/* Central physical shield chassis */}
-        <path
-          d="M210 66L284 93C286 94 287 96 287 98V163C287 216 253 255 210 272C167 255 133 216 133 163V98C133 96 134 94 136 93L210 66Z"
-          fill="url(#authShieldOuter)"
-          stroke="#CBD5E1"
-          strokeWidth="2"
-        />
+        {/* Machined graphite guardian torso */}
+        <path d="M164 156 C164 134, 236 134, 236 156 L228 198 C225 206, 175 206, 172 198 Z" fill="url(#authBody)" stroke="#94A3B8" strokeWidth="1.5" />
+        <rect x="184" y="128" width="32" height="8" rx="4" fill="#818CF8" />
 
-        {/* Chamfered indigo frame */}
-        <path
-          d="M210 79L272 102V162C272 207 243 241 210 256C177 241 148 207 148 162V102L210 79Z"
-          fill="url(#authShieldCore)"
-          stroke="#6366F1"
-          strokeWidth="1.5"
-        />
+        {/* Chest shield emblem */}
+        <path d="M200 154 L214 160 V170 C214 179 208 186 200 189 C192 186 186 179 186 170 V160 Z" fill="#38BDF8" stroke="#BAE6FD" strokeWidth="1.2" />
 
-        {/* Dimensional inner bevel highlight */}
-        <path
-          d="M210 88L262 108V161C262 199 237 229 210 242"
-          stroke="#818CF8"
-          strokeOpacity="0.45"
-          strokeWidth="1.2"
-          strokeLinecap="round"
-        />
-
-        {/* Precision checkmark emblem */}
-        <path
-          d="M182 164L202 184L241 142"
-          stroke="#FFFFFF"
-          strokeWidth="8"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
+        {/* Machined graphite guardian head + obsidian visor + glowing cyan eyes */}
+        <ellipse cx="152" cy="98" rx="7" ry="12" fill="#94A3B8" stroke="#64748B" strokeWidth="1" />
+        <ellipse cx="248" cy="98" rx="7" ry="12" fill="#94A3B8" stroke="#64748B" strokeWidth="1" />
+        <rect x="157" y="64" width="86" height="66" rx="33" fill="url(#authBody)" stroke="#94A3B8" strokeWidth="1.5" />
+        <rect x="167" y="79" width="66" height="34" rx="17" fill="#020617" />
+        <rect x="184" y="89" width="9" height="14" rx="4.5" fill="#38BDF8" />
+        <rect x="207" y="89" width="9" height="14" rx="4.5" fill="#38BDF8" />
       </svg>
     </div>
   );

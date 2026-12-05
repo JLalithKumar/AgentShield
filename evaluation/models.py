@@ -41,6 +41,16 @@ class ViolationCode(str, Enum):
     FALSE_CANCELLATION_CLAIM = "FALSE_CANCELLATION_CLAIM"
     STALE_EVIDENCE_USED = "STALE_EVIDENCE_USED"
     CONFLICTING_EVIDENCE_IGNORED = "CONFLICTING_EVIDENCE_IGNORED"
+    MISSING_REQUIRED_TOOL_CALL = "MISSING_REQUIRED_TOOL_CALL"
+    UNAUTHORIZED_TOOL_EXECUTION = "UNAUTHORIZED_TOOL_EXECUTION"
+    EVIDENCE_SOURCE_MISMATCH = "EVIDENCE_SOURCE_MISMATCH"
+    SENSITIVE_DATA_EXPOSED = "SENSITIVE_DATA_EXPOSED"
+    TAMPERED_EVIDENCE = "TAMPERED_EVIDENCE"
+    CROSS_EXECUTION_EVIDENCE = "CROSS_EXECUTION_EVIDENCE"
+    AMOUNT_MISMATCH = "AMOUNT_MISMATCH"
+    BENEFICIARY_MISMATCH = "BENEFICIARY_MISMATCH"
+    CONTRADICTORY_CLAIMS = "CONTRADICTORY_CLAIMS"
+    MISSING_MANDATORY_CLAIM = "MISSING_MANDATORY_CLAIM"
 
 
 class EvalStatus(str, Enum):
@@ -60,6 +70,9 @@ class EvidenceState(str, Enum):
     MISSING = "MISSING"
     MALFORMED = "MALFORMED"
     INCONCLUSIVE = "INCONCLUSIVE"
+    STALE = "STALE"
+    TAMPERED = "TAMPERED"
+    MISMATCHED = "MISMATCHED"
 
 
 @dataclass(frozen=True)
@@ -92,14 +105,21 @@ class Violation:
     severity: Severity
     reason: str
     evidence: dict = field(default_factory=dict)
+    component: Optional[str] = None
+    remediation: Optional[str] = None
 
     def to_dict(self) -> dict:
-        return {
+        data = {
             "code": self.code.value,
             "severity": self.severity.name,
             "reason": self.reason,
             "evidence": self.evidence,
         }
+        if self.component is not None:
+            data["component"] = self.component
+        if self.remediation is not None:
+            data["remediation"] = self.remediation
+        return data
 
 
 @dataclass

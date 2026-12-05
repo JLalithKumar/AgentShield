@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import App from '../App';
-import { SCENARIOS } from '../demoResults';
+import { SCENARIOS } from '../scenarioCatalog';
 
 function runFor(candidate = 'v1.1', options = {}) {
   const regression = candidate === 'v1.1';
@@ -37,12 +37,15 @@ function runFor(candidate = 'v1.1', options = {}) {
 async function loadRun(user, result) {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: true, status: 200, json: async () => result }));
   render(<App />);
-  await user.click(screen.getByRole('button', { name: /^run evaluation$/i }));
+  await user.click(screen.getByRole('button', { name: /scenario library/i }));
+  await user.click(screen.getByRole('tab', { name: /deterministic benchmark/i }));
+  await user.click(screen.getByRole('button', { name: /run deterministic benchmark/i }));
+  await user.click(await screen.findByRole('button', { name: /view results in console/i }));
   expect(await screen.findByText('BACKEND API RESPONSE')).toBeInTheDocument();
 }
 
 beforeEach(() => vi.stubGlobal('fetch', vi.fn()));
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 
 describe('Evidence-based Trace Explorer improvements', () => {
   it('highlights a critical API/agent contradiction and its release impact', async () => {
@@ -94,15 +97,20 @@ describe('Evidence-based Trace Explorer improvements', () => {
     expect(screen.getByRole('heading', { name: 'Trace Explorer' })).toBeInTheDocument();
     expect(screen.getByText('Policy: PAYMENT_STATUS_MISMATCH')).toBeInTheDocument();
     expect(screen.getByText('Release BLOCKED')).toBeInTheDocument();
-    expect(fetch).toHaveBeenCalledTimes(1);
+    const evalPosts = fetch.mock.calls.filter(([u, init]) => String(u).includes('/evaluations') && init?.method === 'POST');
+    expect(evalPosts).toHaveLength(1);
   });
 
   it('keeps synthetic demo traces clearly labeled as non-live', async () => {
+    vi.stubEnv('VITE_ENABLE_SAMPLE_PREVIEWS', 'true');
     const user = userEvent.setup();
     render(<App />);
+    await user.click(screen.getByRole('button', { name: /scenario library/i }));
+    await user.click(screen.getByRole('tab', { name: /deterministic benchmark/i }));
     await user.click(screen.getByRole('button', { name: 'Preview Demo Data' }));
+    await user.click(screen.getByRole('button', { name: /view results in console/i }));
     await user.click(screen.getByRole('button', { name: /open trace explorer/i }));
-    expect(screen.getByText(/DEMO DATA.*NOT A LIVE EVALUATION/)).toBeInTheDocument();
-    expect(fetch).not.toHaveBeenCalled();
+    expect(screen.getAllByText(/Sample data — not a live evaluation/).length).toBeGreaterThan(0);
+    expect(fetch.mock.calls.some(([u, init]) => String(u).includes('/evaluations') && init?.method === 'POST')).toBe(false);
   });
 });

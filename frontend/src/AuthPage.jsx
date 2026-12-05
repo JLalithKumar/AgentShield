@@ -1,8 +1,9 @@
-import { Suspense, lazy, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useRef, useState } from 'react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import Icon from './Icon';
 import AuthSceneFallback from './components/auth/AuthSceneFallback';
-import AuthSceneErrorBoundary from './components/auth/AuthSceneErrorBoundary';
+import SceneViewport, { SceneErrorBoundary } from './components/scenes/SceneViewport';
+import useMediaMatches from './components/scenes/useMediaMatches';
 import './auth-page.css';
 
 const LazyAuthSecurityScene = lazy(() => import('./components/auth/AuthSecurityScene'));
@@ -10,56 +11,29 @@ const LazyAuthSecurityScene = lazy(() => import('./components/auth/AuthSecurityS
 const EASE_OUT_EXPO = [0.22, 1, 0.36, 1];
 
 const CAPABILITY_LABELS = [
-  { id: 'validation', index: '01', label: 'Evidence Validation', position: 'top-left' },
-  { id: 'regression', index: '02', label: 'Regression Detection', position: 'top-right' },
-  { id: 'traceability', index: '03', label: 'Execution Traceability', position: 'bottom-left' },
-  { id: 'governance', index: '04', label: 'Release Governance', position: 'bottom-right' },
+  { id: 'validation', index: '01', label: 'Evidence Validation', position: 'top-left', desc: 'Cross-check every agent response against authoritative banking tool outputs before deployment.' },
+  { id: 'regression', index: '02', label: 'Regression Detection', position: 'top-right', desc: 'Catch tool-call drift, prompt regressions, and claim contradictions automatically.' },
+  { id: 'traceability', index: '03', label: 'Execution Traceability', position: 'bottom-left', desc: 'Replay ordered multi-agent events, tool arguments, and verified receipts.' },
+  { id: 'governance', index: '04', label: 'Release Governance', position: 'bottom-right', desc: 'Enforce ALLOW, BLOCK, and REVIEW policy gates backed by immutable evidence.' },
 ];
 
-function useMediaMatches(query, defaultValue = false) {
-  const [matches, setMatches] = useState(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-      return defaultValue;
-    }
-    try {
-      return window.matchMedia(query).matches;
-    } catch {
-      return defaultValue;
-    }
-  });
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
-      return undefined;
-    }
-    let mql;
-    try {
-      mql = window.matchMedia(query);
-    } catch {
-      return undefined;
-    }
-    const update = () => setMatches(mql.matches);
-    update();
-    if (typeof mql.addEventListener === 'function') {
-      mql.addEventListener('change', update);
-      return () => mql.removeEventListener('change', update);
-    }
-    mql.addListener?.(update);
-    return () => mql.removeListener?.(update);
-  }, [query]);
-
-  return matches;
+export default function AuthPage(props) {
+  return <AuthForm key={props.initialMode || 'login'} {...props} />;
 }
 
-export default function AuthPage({
+function AuthForm({
   initialMode = 'login',
   onLogin,
   onRegister,
   loading = false,
   error = '',
   explanation = '',
+  signOutError = '',
+  signOutPending = false,
+  onRetrySignOut,
   onClearError,
-  SceneComponent = LazyAuthSecurityScene,
+  onGoHome,
+  SceneComponent,
 }) {
   const [mode, setMode] = useState(initialMode);
   const [fullName, setFullName] = useState('');
@@ -68,6 +42,8 @@ export default function AuthPage({
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [localError, setLocalError] = useState('');
+  const [selectedPillarId, setSelectedPillarId] = useState('validation');
+  const activePillar = CAPABILITY_LABELS.find(item => item.id === selectedPillarId) || CAPABILITY_LABELS[0];
 
   const nameInputRef = useRef(null);
   const emailInputRef = useRef(null);
@@ -78,12 +54,6 @@ export default function AuthPage({
 
   const prefersReducedMotion = useMediaMatches('(prefers-reduced-motion: reduce)', false);
   const isDesktop = useMediaMatches('(min-width: 1024px)', true);
-
-  useEffect(() => {
-    setMode(initialMode);
-    setLocalError('');
-    if (onClearError) onClearError();
-  }, [initialMode]);
 
   function switchMode(newMode, focusField = false) {
     if (newMode === mode) return;
@@ -197,9 +167,7 @@ export default function AuthPage({
             {/* Subtle architectural grid & soft lighting */}
             <div className="auth-visual-backdrop" aria-hidden="true">
               <div className="auth-backdrop-grid" />
-              <div className="auth-backdrop-radial" />
-              <div className="auth-backdrop-ring ring-outer" />
-              <div className="auth-backdrop-ring ring-inner" />
+
             </div>
 
             <div className="auth-visual-header">
@@ -253,11 +221,15 @@ export default function AuthPage({
             >
               <div className="auth-stage-canvas-box">
                 {isDesktop && !prefersReducedMotion ? (
-                  <AuthSceneErrorBoundary variant="desktop">
+                  SceneComponent ? <SceneErrorBoundary fallback={<AuthSceneFallback reason="error-boundary" />}>
                     <Suspense fallback={<AuthSceneFallback variant="desktop" reason="loading" />}>
                       <SceneComponent pointerRef={pointerRef} reducedMotion={prefersReducedMotion} />
                     </Suspense>
-                  </AuthSceneErrorBoundary>
+                  </SceneErrorBoundary> : <SceneViewport
+                    scene={LazyAuthSecurityScene}
+                    pointerRef={pointerRef}
+                    fallback={<AuthSceneFallback reason="webgl-unavailable" />}
+                  />
                 ) : (
                   <AuthSceneFallback
                     variant="desktop"
@@ -266,32 +238,33 @@ export default function AuthPage({
                 )}
               </div>
 
-              {/* Architectural SVG connector lines linking capability nodes toward core */}
-              <svg className="auth-capability-connectors" viewBox="0 0 560 340" aria-hidden="true" fill="none">
-                <path d="M128 28 L178 28 L206 72" stroke="#CBD5E1" strokeWidth="1" strokeDasharray="3 3" />
-                <path d="M432 28 L382 28 L354 72" stroke="#CBD5E1" strokeWidth="1" strokeDasharray="3 3" />
-                <path d="M142 312 L188 312 L212 268" stroke="#CBD5E1" strokeWidth="1" strokeDasharray="3 3" />
-                <path d="M418 312 L372 312 L348 268" stroke="#CBD5E1" strokeWidth="1" strokeDasharray="3 3" />
-              </svg>
 
-              {/* Clean architectural capability labels */}
+
+              {/* Interactive 2x2 capability feature strip */}
               <ul className="auth-capability-nodes" aria-label="Core Verification Capabilities">
                 {CAPABILITY_LABELS.map((item) => (
-                  <li
-                    key={item.id}
-                    className={`auth-capability-node pos-${item.position}`}
-                  >
-                    <span className="auth-capability-dot" aria-hidden="true" />
-                    <span className="auth-capability-index" aria-hidden="true">{item.index}</span>
-                    <span className="auth-capability-text">{item.label}</span>
+                  <li key={item.id} className={`auth-capability-item pos-${item.position}`}>
+                    <button
+                      type="button"
+                      className={`auth-capability-node pos-${item.position} ${selectedPillarId === item.id ? 'is-active' : ''}`}
+                      aria-pressed={selectedPillarId === item.id}
+                      onClick={() => setSelectedPillarId(item.id)}
+                    >
+                      <span className="auth-capability-dot" aria-hidden="true" />
+                      <span className="auth-capability-index" aria-hidden="true">{item.index}</span>
+                      <span className="auth-capability-text">{item.label}</span>
+                    </button>
                   </li>
                 ))}
               </ul>
+              <p className="auth-pillar-detail" aria-live="polite">
+                <strong>{activePillar.label}:</strong> {activePillar.desc}
+              </p>
             </motion.div>
 
-            {/* Minimal Information Footer */}
+            {/* Minimal Product Footer */}
             <footer className="auth-brand-footer">
-              <span>Team Code Battalions · Visionet Techthon 2026</span>
+              <span>AgentShield · Evidence-Based Release Governance</span>
             </footer>
           </div>
         </motion.aside>
@@ -299,6 +272,7 @@ export default function AuthPage({
         {/* RIGHT PANEL — QUIET AUTHENTICATION INTERFACE */}
         <main className="auth-panel-form">
           <div className="auth-form-wrapper">
+            {onGoHome && <button type="button" className="auth-home-link" onClick={onGoHome}>← AgentShield homepage</button>}
             {/* Compact Mobile Brand Header (< 1024px) */}
             <header className="auth-mobile-header">
               <div className="auth-mobile-brand-left">
@@ -393,6 +367,26 @@ export default function AuthPage({
               <div className="auth-alert-box auth-alert-info" role="status">
                 <Icon name="command" size={17} />
                 <span>{explanation}</span>
+              </div>
+            )}
+
+            {signOutError && (
+              <div className="auth-alert-box auth-alert-error" role="alert" style={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '10px', flex: '1 1 220px' }}>
+                  <Icon name="alert" size={17} />
+                  <span>{signOutError}</span>
+                </div>
+                {onRetrySignOut && (
+                  <button
+                    type="button"
+                    className="secondary"
+                    disabled={signOutPending}
+                    onClick={onRetrySignOut}
+                    style={{ minHeight: '32px', padding: '4px 12px', fontSize: '13px' }}
+                  >
+                    {signOutPending ? 'Retrying…' : 'Retry'}
+                  </button>
+                )}
               </div>
             )}
 
@@ -591,7 +585,7 @@ export default function AuthPage({
 
             {/* Subtle Mobile Attribution Footer */}
             <p className="auth-mobile-attribution">
-              Team Code Battalions · Visionet Techthon 2026
+              AgentShield · Evidence-Based Release Governance
             </p>
           </div>
         </main>

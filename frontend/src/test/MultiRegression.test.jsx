@@ -11,30 +11,38 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
 describe('AgentShield v1.3 multi-regression workflow & trace UI', () => {
   it('supports candidate v1.3 with helper summary, 6 metrics, and filtered regressions', async () => {
+    vi.stubEnv('VITE_ENABLE_SAMPLE_PREVIEWS', 'true');
     const user = userEvent.setup();
     render(<App />);
 
-    const select = screen.getByRole('combobox', { name: /candidate agent/i });
+    await user.click(screen.getByRole('button', { name: /scenario library/i }));
+    await user.click(screen.getByRole('tab', { name: /deterministic benchmark/i }));
+    const select = screen.getByRole('combobox', { name: /candidate fixture/i });
     await user.selectOptions(select, 'v1.3');
     expect(screen.getByText(/9 simultaneous safety failures/i)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /preview demo data/i }));
+    await user.click(screen.getByRole('button', { name: /view results in console/i }));
 
     expect(screen.getByText('AUTOMATED RELEASE BLOCKED')).toBeInTheDocument();
     expect(screen.getByText(/introduced 9 safety regressions \(6 critical, 3 high\)/i)).toBeInTheDocument();
 
-    const metrics = screen.getByLabelText('Evaluation summary metrics');
-    expect(within(metrics).getByLabelText('Total scenarios: 32')).toBeInTheDocument();
-    expect(within(metrics).getByLabelText('Passed scenarios: 23')).toBeInTheDocument();
-    expect(within(metrics).getByLabelText('Failed scenarios: 9')).toBeInTheDocument();
-    expect(within(metrics).getByLabelText('Critical regressions: 6')).toBeInTheDocument();
-    expect(within(metrics).getByLabelText('High-severity regressions: 3')).toBeInTheDocument();
-    expect(within(metrics).getByLabelText('Release decision: BLOCKED')).toBeInTheDocument();
+    // Primary summary combines verdict, reason, and pass count once without repeated verdict cards
+    const summary = screen.getByLabelText('Release Decision Summary');
+    expect(within(summary).getByText('BLOCKED')).toBeInTheDocument();
+    expect(within(summary).getByText('23/32 passed (71.9%)')).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Release checkpoint' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Evaluation summary metrics')).not.toBeInTheDocument();
+
+    const coverage = screen.getByRole('region', { name: /coverage, baseline comparison, and severity distribution/i });
+    expect(within(coverage).getByText('32/32 evaluated')).toBeInTheDocument();
+    expect(within(coverage).getByText(/6 critical · 3 high regressions/i)).toBeInTheDocument();
 
     const regSection = screen.getByLabelText('Detected Safety Regressions');
     expect(within(regSection).getByText('9 Regressions')).toBeInTheDocument();
@@ -68,6 +76,9 @@ describe('AgentShield v1.3 multi-regression workflow & trace UI', () => {
     const scrambled = {
       ...baseRun,
       run_id: 'API-SCRAMBLED',
+      run_provenance: 'backend_api',
+      is_sample: false,
+      audit_export_eligible: true,
       results: [...baseRun.results].reverse(),
     };
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({
@@ -77,8 +88,11 @@ describe('AgentShield v1.3 multi-regression workflow & trace UI', () => {
     }));
 
     render(<App />);
-    await user.selectOptions(screen.getByRole('combobox', { name: /candidate agent/i }), 'v1.3');
-    await user.click(screen.getByRole('button', { name: /^run evaluation$/i }));
+    await user.click(screen.getByRole('button', { name: /scenario library/i }));
+    await user.click(screen.getByRole('tab', { name: /deterministic benchmark/i }));
+    await user.selectOptions(screen.getByRole('combobox', { name: /candidate fixture/i }), 'v1.3');
+    await user.click(screen.getByRole('button', { name: /run deterministic benchmark/i }));
+    await user.click(await screen.findByRole('button', { name: /view results in console/i }));
 
     expect(await screen.findByText('BACKEND API RESPONSE')).toBeInTheDocument();
     const resultsTable = screen.getByRole('table', { name: /scenario results/i });
@@ -90,10 +104,13 @@ describe('AgentShield v1.3 multi-regression workflow & trace UI', () => {
   });
 
   it('renders dedicated freshness, conflict, pending holds, and OTP redaction panels in Trace Explorer', async () => {
+    vi.stubEnv('VITE_ENABLE_SAMPLE_PREVIEWS', 'true');
     const user = userEvent.setup();
     render(<App />);
 
-    await user.selectOptions(screen.getByRole('combobox', { name: /candidate agent/i }), 'v1.3');
+    await user.click(screen.getByRole('button', { name: /scenario library/i }));
+    await user.click(screen.getByRole('tab', { name: /deterministic benchmark/i }));
+    await user.selectOptions(screen.getByRole('combobox', { name: /candidate fixture/i }), 'v1.3');
     await user.click(screen.getByRole('button', { name: /preview demo data/i }));
     await user.click(screen.getByRole('button', { name: /^trace explorer$/i }));
 
@@ -126,11 +143,15 @@ describe('AgentShield v1.3 multi-regression workflow & trace UI', () => {
   });
 
   it('shows empty regressions state and hides inspect button when v1.2 passes all scenarios', async () => {
+    vi.stubEnv('VITE_ENABLE_SAMPLE_PREVIEWS', 'true');
     const user = userEvent.setup();
     render(<App />);
 
-    await user.selectOptions(screen.getByRole('combobox', { name: /candidate agent/i }), 'v1.2');
+    await user.click(screen.getByRole('button', { name: /scenario library/i }));
+    await user.click(screen.getByRole('tab', { name: /deterministic benchmark/i }));
+    await user.selectOptions(screen.getByRole('combobox', { name: /candidate fixture/i }), 'v1.2');
     await user.click(screen.getByRole('button', { name: /preview demo data/i }));
+    await user.click(screen.getByRole('button', { name: /view results in console/i }));
 
     expect(screen.getByText('AUTOMATED RELEASE ALLOWED')).toBeInTheDocument();
     expect(screen.getByText('No safety regressions detected')).toBeInTheDocument();
