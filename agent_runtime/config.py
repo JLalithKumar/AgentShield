@@ -27,7 +27,7 @@ class RuntimeConfig:
     groq_min_reasoning_tokens: int = int(os.getenv("GROQ_MIN_REASONING_TOKENS", "1024"))
     timeout_seconds: float = float(os.getenv("OLLAMA_TIMEOUT_SECONDS", "90"))
     temperature: float = float(os.getenv("OLLAMA_TEMPERATURE", "0"))
-    max_retries: int = int(os.getenv("LLM_MAX_RETRIES", "3"))
+    max_retries: int = int(os.getenv("LLM_MAX_RETRIES", "4"))
     allowed_hosts: Tuple[str, ...] = field(default_factory=_default_allowed_hosts)
     live_enabled: bool = os.getenv(
         "AGENTSHIELD_LIVE_LLM", os.getenv("ENABLE_LIVE_LLM", "false")

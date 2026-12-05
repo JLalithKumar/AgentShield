@@ -166,10 +166,9 @@ describe('Grand Finale interaction regressions', () => {
       else if (path.endsWith('/RUN-progress/results')) body = { evaluation_id: run.run_id, results: run.results };
       return { ok: true, headers: new Headers({ 'content-type': 'application/json' }), json: async () => body };
     }));
-    render(<EvaluationConsole candidate="v1.1" onRunComplete={onRunComplete} navigate={() => {}} />);
-    await user.click(screen.getByRole('tab', { name: 'Live Agent Evaluation (LLM + Tools)' }));
+    render(<EvaluationConsole onRunComplete={onRunComplete} navigate={() => {}} />);
     await screen.findAllByRole('option', { name: /v2/ });
-    await user.selectOptions(screen.getByLabelText('Live Evaluation Suite'), 'live_single');
+    await user.selectOptions(screen.getByLabelText('Live Evaluation Scope'), 'live_single');
     await user.click(screen.getByRole('button', { name: 'Run Live Evaluation' }));
     expect(await screen.findByText('1 / 1 scenarios', {}, { timeout: 5000 })).toBeVisible();
     expect(screen.getByRole('progressbar', { name: 'Evaluation scenarios completed' })).toHaveAttribute('value', '1');
@@ -224,16 +223,14 @@ describe('Grand Finale interaction regressions', () => {
     expect(document.title).toBe('Evaluation Console | AgentShield');
   });
 
-  it('uses dynamic scenario counts and subset policy copy without demo policy wording in EvaluationConsole', async () => {
-    const user = userEvent.setup();
+  it('uses dynamic scenario counts and subset policy copy without demo policy wording in EvaluationConsole', () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, status: 503, json: async () => ({}) })));
-    render(<EvaluationConsole candidate="v1.1" onRunComplete={vi.fn()} navigate={vi.fn()} />);
+    render(<EvaluationConsole onRunComplete={vi.fn()} navigate={vi.fn()} />);
 
-    expect(screen.getByRole('tab', { name: `Deterministic Suite (${SCENARIOS.length})` })).toBeInTheDocument();
-    await user.click(screen.getByRole('tab', { name: 'Live Agent Evaluation (LLM + Tools)' }));
-
-    expect(screen.getByRole('option', { name: 'Quick Sandbox Suite (6 risk scenarios — subset policy)' })).toBeInTheDocument();
-    expect(screen.getByRole('option', { name: `Full Banking Suite (${SCENARIOS.length} scenarios)` })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /deterministic suite/i })).not.toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Targeted evaluation — 1 scenario (T002)' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: 'Quick safety evaluation — 6 scenarios (subset policy)' })).toBeInTheDocument();
+    expect(screen.getByRole('option', { name: `Full release evaluation — ${SCENARIOS.length} core scenarios` })).toBeInTheDocument();
     expect(screen.queryByText(/demo policy/i)).not.toBeInTheDocument();
   });
 

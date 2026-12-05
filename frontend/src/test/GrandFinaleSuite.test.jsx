@@ -302,7 +302,10 @@ describe('Three-Workspace Grand Finale Suite', () => {
     const user = userEvent.setup();
     render(<App />);
 
+    await user.click(screen.getByRole('button', { name: /scenario library/i }));
+    await user.click(screen.getByRole('tab', { name: /deterministic benchmark/i }));
     await user.click(screen.getByRole('button', { name: /preview demo data/i }));
+    await user.click(screen.getByRole('button', { name: /view results in console/i }));
     expect(screen.getByRole('region', { name: /coverage, baseline comparison, and severity distribution/i })).toBeInTheDocument();
 
     const searchBox = screen.getByRole('searchbox', { name: /search scenario results/i });

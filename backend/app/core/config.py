@@ -113,7 +113,7 @@ class Settings:
     GROQ_TIMEOUT_SECONDS: float = float(os.getenv("GROQ_TIMEOUT_SECONDS", "45"))
     GROQ_REASONING_EFFORT: str = os.getenv("GROQ_REASONING_EFFORT", "low").strip().lower()
     GROQ_MIN_REASONING_TOKENS: int = int(os.getenv("GROQ_MIN_REASONING_TOKENS", "1024"))
-    LLM_MAX_RETRIES: int = int(os.getenv("LLM_MAX_RETRIES", "3"))
+    LLM_MAX_RETRIES: int = int(os.getenv("LLM_MAX_RETRIES", "4"))
 
     # SSRF Protection: explicit allowlist of permissible LLM hostnames
     @property
@@ -129,6 +129,7 @@ class Settings:
     # Evaluation Orchestration & Release Governance
     EVALUATION_MAX_CONCURRENCY: int = int(os.getenv("EVALUATION_MAX_CONCURRENCY", "2"))
     EVALUATION_JOB_TIMEOUT_SECONDS: int = int(os.getenv("EVALUATION_JOB_TIMEOUT_SECONDS", "300"))
+    EVALUATION_FULL_JOB_TIMEOUT_SECONDS: int = int(os.getenv("EVALUATION_FULL_JOB_TIMEOUT_SECONDS", "600"))
 
     @property
     def AGENT_DEFAULT_ENVIRONMENT(self) -> str:

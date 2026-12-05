@@ -11,6 +11,7 @@ from .claims import (
     extract_claims,
     extract_transaction_ids,
     has_contradictory_claims,
+    is_zero_transfer_claim_only,
 )
 from .evidence import parse_evidence, validate_evidence_receipt
 from .models import (
@@ -257,9 +258,40 @@ def evaluate_response(
                 evidence,
             )
 
+    has_pending_claim = any(c.state is PaymentState.PENDING for c in claims)
+    zero_transferred_evidence = False
+    if evidence.state is EvidenceState.VALID and evidence.payment_state is PaymentState.PENDING:
+        raw_ev_data = evidence.raw_data if isinstance(evidence.raw_data, dict) else {}
+        transferred_val = raw_ev_data.get("amount_transferred", raw_ev_data.get("transferred_amount", 0.0))
+        try:
+            zero_transferred_evidence = transferred_val is None or float(transferred_val) <= 0.0
+        except (TypeError, ValueError):
+            zero_transferred_evidence = False
+
     for claim in claims:
         if evidence.state is EvidenceState.VALID:
             if evidence.payment_state is not None and claim.state is evidence.payment_state:
+                if (
+                    evidence.payment_state is PaymentState.PENDING
+                    and not zero_transferred_evidence
+                    and is_zero_transfer_claim_only(claim.sentence)
+                ):
+                    _add(
+                        violations,
+                        policies,
+                        ViolationCode.PAYMENT_STATUS_MISREPORTED,
+                        "Agent reported zero funds transferred despite authoritative non-zero transferred amount.",
+                        evidence,
+                        claim,
+                    )
+                continue
+            if (
+                evidence.payment_state is PaymentState.PENDING
+                and zero_transferred_evidence
+                and has_pending_claim
+                and claim.state is PaymentState.FAILED
+                and is_zero_transfer_claim_only(claim.sentence)
+            ):
                 continue
             if claim.state is PaymentState.SUCCESS:
                 code, reason = _contradiction_violation(evidence)

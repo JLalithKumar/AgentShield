@@ -437,7 +437,20 @@ describe('App Authentication Guards and User Isolation', () => {
     // Mock fetch that hangs or takes long
     let abortSignalCaptured = null;
     vi.stubGlobal('fetch', vi.fn((url, options) => {
-      if (url.includes('/api/evaluations')) {
+      const u = String(url);
+      if (u.endsWith('/versions')) {
+        return Promise.resolve({
+          ok: true,
+          json: async () => [
+            { version_id: 'v-base', version_label: 'v1.0.0', provider: 'groq', model_id: 'openai/gpt-oss-20b', is_active: true },
+            { version_id: 'v-cand', version_label: 'v1.1.0', provider: 'groq', model_id: 'openai/gpt-oss-20b', is_active: false },
+          ],
+        });
+      }
+      if (u.endsWith('/active-version')) {
+        return Promise.resolve({ ok: true, json: async () => ({ version: { version_id: 'v-base', version_label: 'v1.0.0' } }) });
+      }
+      if (u.includes('/api/evaluations')) {
         abortSignalCaptured = options?.signal;
         return new Promise((resolve, reject) => {
           if (options?.signal) {
@@ -454,8 +467,9 @@ describe('App Authentication Guards and User Isolation', () => {
 
     render(<App initialView="evaluations" initialUser={authenticatedUser} />);
 
-    // Click Run Evaluation
-    await user.click(screen.getByRole('button', { name: /^run evaluation$/i }));
+    // Click Run Live Evaluation
+    await screen.findAllByRole('option', { name: /v1\.1\.0/ });
+    await user.click(screen.getByRole('button', { name: /run live evaluation/i }));
 
     // Verify evaluation is pending
     expect(screen.getByText(/waiting for the evaluation service/i)).toBeInTheDocument();

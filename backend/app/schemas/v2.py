@@ -121,7 +121,7 @@ class LiveEvaluationRequest(BaseModel):
     scenario_ids: Optional[List[str]] = None
     repeat_count: int = Field(default=1, ge=1, le=5)
     concurrency: int = Field(default=2, ge=1, le=4)
-    timeout_seconds: int = Field(default=180, ge=10, le=600)
+    timeout_seconds: Optional[int] = Field(default=None, ge=10, le=1800)
     async_mode: bool = False
     require_full_coverage: bool = False
     require_tool_call: bool = True
@@ -136,7 +136,7 @@ class DeploymentCreateRequest(BaseModel):
     require_full_coverage: bool = False
     async_mode: bool = False
     concurrency: int = Field(default=2, ge=1, le=4)
-    timeout_seconds: int = Field(default=180, ge=10, le=600)
+    timeout_seconds: Optional[int] = Field(default=None, ge=10, le=1800)
 
 
 class RollbackRequest(BaseModel):

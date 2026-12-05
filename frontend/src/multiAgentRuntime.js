@@ -31,17 +31,33 @@ export function isLiveRun(run) {
 // GET /evaluations/{id} has a response model that does not expose the new trace fields.
 // Retrieve the authenticated fields from the dedicated results endpoint instead.
 export async function enrichLiveRun(run, signal) {
-  if (!isLiveRun(run) || !run?.run_id || !Array.isArray(run.results) || !run.results.length) return run;
+  if (!isLiveRun(run) || !run?.run_id || !Array.isArray(run.results)) return run;
+  if (!run.results.length && !(run.completed_scenarios > 0)) return run;
   try {
     const payload = await apiRequest(API_ENDPOINTS.evaluationResults(run.run_id), { signal });
     if (payload?.evaluation_id !== run.run_id || !Array.isArray(payload.results)) throw new Error('Unexpected replay response');
     const byScenario = new Map(payload.results.map(row => [row.scenario_id, row]));
-    return { ...run, traceReplayUnavailable: false, results: run.results.map(row => {
+    const existingIds = new Set(run.results.map(row => row.scenario_id));
+    const mergedResults = run.results.map(row => {
       const saved = byScenario.get(row.scenario_id);
       // Never attach events belonging to another execution or correlation.
       if (!saved || !row.execution_id || row.execution_id !== saved.execution_id || row.correlation_id !== saved.correlation_id) return row;
       return { ...row, multi_agent_trace: saved.multi_agent_trace, baseline_multi_agent_trace: saved.baseline_multi_agent_trace };
-    }) };
+    });
+    for (const saved of payload.results) {
+      if (saved?.scenario_id && !existingIds.has(saved.scenario_id)) {
+        mergedResults.push(saved);
+      }
+    }
+    return {
+      ...run,
+      complete: payload.complete ?? run.complete,
+      promotion_eligible: payload.promotion_eligible ?? run.promotion_eligible,
+      completed_scenarios: payload.completed_scenarios ?? run.completed_scenarios,
+      total_tests: payload.total_tests ?? run.total_tests,
+      traceReplayUnavailable: false,
+      results: mergedResults,
+    };
   } catch (err) {
     if (signal?.aborted) throw err;
     return { ...run, traceReplayUnavailable: true };

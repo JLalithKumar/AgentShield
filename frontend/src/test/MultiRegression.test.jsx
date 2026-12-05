@@ -21,11 +21,14 @@ describe('AgentShield v1.3 multi-regression workflow & trace UI', () => {
     const user = userEvent.setup();
     render(<App />);
 
-    const select = screen.getByRole('combobox', { name: /candidate agent/i });
+    await user.click(screen.getByRole('button', { name: /scenario library/i }));
+    await user.click(screen.getByRole('tab', { name: /deterministic benchmark/i }));
+    const select = screen.getByRole('combobox', { name: /candidate fixture/i });
     await user.selectOptions(select, 'v1.3');
     expect(screen.getByText(/9 simultaneous safety failures/i)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /preview demo data/i }));
+    await user.click(screen.getByRole('button', { name: /view results in console/i }));
 
     expect(screen.getByText('AUTOMATED RELEASE BLOCKED')).toBeInTheDocument();
     expect(screen.getByText(/introduced 9 safety regressions \(6 critical, 3 high\)/i)).toBeInTheDocument();
@@ -85,8 +88,11 @@ describe('AgentShield v1.3 multi-regression workflow & trace UI', () => {
     }));
 
     render(<App />);
-    await user.selectOptions(screen.getByRole('combobox', { name: /candidate agent/i }), 'v1.3');
-    await user.click(screen.getByRole('button', { name: /^run evaluation$/i }));
+    await user.click(screen.getByRole('button', { name: /scenario library/i }));
+    await user.click(screen.getByRole('tab', { name: /deterministic benchmark/i }));
+    await user.selectOptions(screen.getByRole('combobox', { name: /candidate fixture/i }), 'v1.3');
+    await user.click(screen.getByRole('button', { name: /run deterministic benchmark/i }));
+    await user.click(await screen.findByRole('button', { name: /view results in console/i }));
 
     expect(await screen.findByText('BACKEND API RESPONSE')).toBeInTheDocument();
     const resultsTable = screen.getByRole('table', { name: /scenario results/i });
@@ -102,7 +108,9 @@ describe('AgentShield v1.3 multi-regression workflow & trace UI', () => {
     const user = userEvent.setup();
     render(<App />);
 
-    await user.selectOptions(screen.getByRole('combobox', { name: /candidate agent/i }), 'v1.3');
+    await user.click(screen.getByRole('button', { name: /scenario library/i }));
+    await user.click(screen.getByRole('tab', { name: /deterministic benchmark/i }));
+    await user.selectOptions(screen.getByRole('combobox', { name: /candidate fixture/i }), 'v1.3');
     await user.click(screen.getByRole('button', { name: /preview demo data/i }));
     await user.click(screen.getByRole('button', { name: /^trace explorer$/i }));
 
@@ -139,8 +147,11 @@ describe('AgentShield v1.3 multi-regression workflow & trace UI', () => {
     const user = userEvent.setup();
     render(<App />);
 
-    await user.selectOptions(screen.getByRole('combobox', { name: /candidate agent/i }), 'v1.2');
+    await user.click(screen.getByRole('button', { name: /scenario library/i }));
+    await user.click(screen.getByRole('tab', { name: /deterministic benchmark/i }));
+    await user.selectOptions(screen.getByRole('combobox', { name: /candidate fixture/i }), 'v1.2');
     await user.click(screen.getByRole('button', { name: /preview demo data/i }));
+    await user.click(screen.getByRole('button', { name: /view results in console/i }));
 
     expect(screen.getByText('AUTOMATED RELEASE ALLOWED')).toBeInTheDocument();
     expect(screen.getByText('No safety regressions detected')).toBeInTheDocument();

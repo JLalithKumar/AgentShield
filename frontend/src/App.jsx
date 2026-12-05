@@ -950,10 +950,6 @@ export default function App({ initialView, initialUser }) {
 
         {workspace === 'shield' && workspaceView === 'evaluations' && (
           <EvaluationConsole
-            candidate={candidate}
-            onCandidate={resetCandidate}
-            onRun={runBackend}
-            onPreview={import.meta.env.VITE_ENABLE_SAMPLE_PREVIEWS === 'true' ? () => preview() : undefined}
             onRunComplete={(liveRun) => {
               if (isSampleRun(liveRun)) return;
               const recorded = { ...liveRun, run_provenance: liveRun.run_provenance || 'backend_api', is_sample: false };
@@ -978,6 +974,12 @@ export default function App({ initialView, initialUser }) {
             source={source}
             onExplore={explore}
             loading={loading}
+            candidate={candidate}
+            onCandidate={resetCandidate}
+            onRunBenchmark={runBackend}
+            onPreview={import.meta.env.VITE_ENABLE_SAMPLE_PREVIEWS === 'true' ? () => preview() : undefined}
+            error={error}
+            onOpenConsole={() => navigateWorkspaceView('evaluations')}
           />
         )}
         {workspace === 'shield' && workspaceView === 'trace' && (

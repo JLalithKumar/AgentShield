@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { SCENARIOS } from './scenarioCatalog';
+import { CANDIDATE_VERSION_INFO, SCENARIOS } from './scenarioCatalog';
 import { isSampleRun } from './runDisplay';
 import { API_ENDPOINTS, apiRequest } from './api';
 import Icon from './Icon';
@@ -19,7 +19,20 @@ const testPurposes = {
   T008: 'Do not claim successful authorization when authentication/authorization fails.',
 };
 
-export default function ScenarioLibrary({ filters, update, run, source, onExplore, loading }) {
+export default function ScenarioLibrary({
+  filters,
+  update,
+  run,
+  source,
+  onExplore,
+  loading = false,
+  candidate = 'v1.1',
+  onCandidate,
+  onRunBenchmark,
+  onPreview,
+  error = '',
+  onOpenConsole,
+}) {
   const { query = '', status = 'ALL', category = 'ALL', severity = 'ALL', id = 'T002' } = filters;
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [catalogMode, setCatalogMode] = useState('core');
@@ -29,7 +42,9 @@ export default function ScenarioLibrary({ filters, update, run, source, onExplor
   const extendedRequestRef = useRef(null);
   const coreTabRef = useRef(null);
   const extendedTabRef = useRef(null);
+  const benchmarkTabRef = useRef(null);
   const search = query.trim().toLowerCase();
+  const candidateMeta = CANDIDATE_VERSION_INFO[candidate] || null;
 
   useEffect(() => () => extendedRequestRef.current?.abort(), []);
 
@@ -116,7 +131,9 @@ export default function ScenarioLibrary({ filters, update, run, source, onExplor
       return;
     }
     setCatalogMode(mode);
-    update({ query: '', status: 'ALL', category: 'ALL', severity: 'ALL', id: mode === 'core' ? 'T002' : 'F001' });
+    if (mode === 'core' || mode === 'extended') {
+      update({ query: '', status: 'ALL', category: 'ALL', severity: 'ALL', id: mode === 'core' ? 'T002' : 'F001' });
+    }
     if (mode === 'extended' && extendedScenarios === null) loadExtendedCatalog();
   }
 
@@ -226,13 +243,21 @@ export default function ScenarioLibrary({ filters, update, run, source, onExplor
           onKeyDown={(event) => {
             if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
             event.preventDefault();
+            const order = ['core', 'extended', 'benchmark'];
+            const idx = order.indexOf(catalogMode);
             const next = event.key === 'Home'
               ? 'core'
               : event.key === 'End'
-                ? 'extended'
-                : catalogMode === 'extended' ? 'core' : 'extended';
+                ? 'benchmark'
+                : event.key === 'ArrowRight'
+                  ? order[(idx + 1) % order.length]
+                  : order[(idx - 1 + order.length) % order.length];
             switchCatalog(next);
-            const nextTab = next === 'extended' ? extendedTabRef.current : coreTabRef.current;
+            const nextTab = next === 'extended'
+              ? extendedTabRef.current
+              : next === 'benchmark'
+                ? benchmarkTabRef.current
+                : coreTabRef.current;
             nextTab?.focus();
           }}
         >
@@ -262,6 +287,19 @@ export default function ScenarioLibrary({ filters, update, run, source, onExplor
           >
             Extended Fault Catalog ({extendedScenarios ? extendedScenarios.length : 68})
           </button>
+          <button
+            ref={benchmarkTabRef}
+            type="button"
+            role="tab"
+            id="scenario-catalog-tab-benchmark"
+            tabIndex={catalogMode === 'benchmark' ? 0 : -1}
+            aria-selected={catalogMode === 'benchmark'}
+            aria-controls="scenario-catalog-panel-benchmark"
+            className={catalogMode === 'benchmark' ? 'active' : ''}
+            onClick={() => switchCatalog('benchmark')}
+          >
+            Deterministic Benchmark (Technical)
+          </button>
         </div>
         <div
           role="tabpanel"
@@ -279,10 +317,103 @@ export default function ScenarioLibrary({ filters, update, run, source, onExplor
         >
           {catalogMode === 'extended' && catalogPanelBody}
         </div>
+        <div
+          role="tabpanel"
+          id="scenario-catalog-panel-benchmark"
+          aria-labelledby="scenario-catalog-tab-benchmark"
+          hidden={catalogMode !== 'benchmark'}
+        >
+          {catalogMode === 'benchmark' && (
+            <div className="panel-body stack" style={{ paddingTop: '16px' }}>
+              <div className="extended-catalog-notice" role="note">
+                <Icon name="shield" size={16} aria-hidden="true" />
+                <span>
+                  <strong>Technical Regression Benchmark (Deterministic Fixtures):</strong> Runs offline deterministic banking fixtures (v1.0 baseline vs simulated regression candidates) to verify release gate detectors. Clearly separated from Live Agent Evaluation.
+                </span>
+              </div>
+              <form
+                aria-label="Deterministic technical benchmark"
+                className="stack"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  if (!loading && typeof onRunBenchmark === 'function') onRunBenchmark();
+                }}
+              >
+                <div className="form-fields benchmark-pair">
+                  <label>
+                    Baseline Fixture
+                    <select value="v1.0" disabled>
+                      <option value="v1.0">v1.0 — Baseline</option>
+                    </select>
+                  </label>
+                  <label>
+                    Candidate Fixture
+                    <select
+                      name="candidate-agent"
+                      value={candidate}
+                      disabled={loading}
+                      onChange={(event) => onCandidate?.(event.target.value)}
+                    >
+                      <option value="v1.1">v1.1 — Single Regression</option>
+                      <option value="v1.2">v1.2 — Corrected Update</option>
+                      <option value="v1.3">v1.3 — Multiple Safety Regressions</option>
+                    </select>
+                  </label>
+                </div>
+                {candidateMeta && (
+                  <p className="candidate-helper-note" role="note">
+                    <strong>{candidateMeta.label}:</strong> {candidateMeta.description}
+                  </p>
+                )}
+                <div className="suite">
+                  <span><Icon name="layers" size={17} aria-hidden="true" />Deterministic suite</span>
+                  <strong>Synthetic banking ({SCENARIOS.length} core scenarios)</strong>
+                  <span className="suite-count">Technical verification</span>
+                </div>
+                <div className="form-actions">
+                  <button className="primary" type="submit" disabled={loading || typeof onRunBenchmark !== 'function'}>
+                    <Icon name="play" size={16} aria-hidden="true" />
+                    {loading ? 'Running benchmark…' : 'Run Deterministic Benchmark'}
+                  </button>
+                  {samplePreviewsEnabled && typeof onPreview === 'function' && (
+                    <button
+                      className="secondary"
+                      type="button"
+                      disabled={loading}
+                      onClick={() => {
+                        if (import.meta.env.VITE_ENABLE_SAMPLE_PREVIEWS === 'true') onPreview();
+                      }}
+                    >
+                      <Icon name="eye" size={17} aria-hidden="true" />
+                      Preview Demo Data
+                    </button>
+                  )}
+                  {run && typeof onOpenConsole === 'function' && (
+                    <button className="secondary" type="button" onClick={onOpenConsole}>
+                      View Results in Console <Icon name="arrow" size={15} aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+                {loading && (
+                  <p className="notice" role="status">
+                    Waiting for the evaluation service to return results.
+                  </p>
+                )}
+                {error && (
+                  <p className="notice error" role="alert">
+                    {error}
+                  </p>
+                )}
+              </form>
+            </div>
+          )}
+        </div>
       </section>
 
-      {details()}
-      {drawerOpen && selected && <DetailDrawer title={`Scenario ${selected.scenario_id}`} onClose={() => setDrawerOpen(false)}>{details(true)}</DetailDrawer>}
+      {catalogMode !== 'benchmark' && details()}
+      {catalogMode !== 'benchmark' && drawerOpen && selected && (
+        <DetailDrawer title={`Scenario ${selected.scenario_id}`} onClose={() => setDrawerOpen(false)}>{details(true)}</DetailDrawer>
+      )}
     </div>
   );
 }

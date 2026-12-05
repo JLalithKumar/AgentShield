@@ -58,10 +58,12 @@ describe('AgentShield session-only evaluation history', () => {
     vi.stubEnv('VITE_ENABLE_SAMPLE_PREVIEWS', 'true');
     const user = userEvent.setup();
     render(<App />);
+    await user.click(screen.getByRole('button', { name: /scenario library/i }));
+    await user.click(screen.getByRole('tab', { name: /deterministic benchmark/i }));
     await user.click(screen.getByRole('button', { name: 'Preview Demo Data' }));
     await user.click(screen.getByRole('button', { name: /evaluation history/i }));
     expect(screen.getByText('No backend evaluations recorded yet')).toBeInTheDocument();
-    expect(fetch).not.toHaveBeenCalled();
+    expect(fetch.mock.calls.some(([u, init]) => String(u).includes('/evaluations') && init?.method === 'POST')).toBe(false);
   });
 
   it('records backend evaluations and opens their saved evidence traces', async () => {
@@ -69,7 +71,10 @@ describe('AgentShield session-only evaluation history', () => {
     fetch.mockResolvedValue({ ok: true, status: 200, json: async () => makeApiRun('v1.1') });
     render(<App />);
 
-    await user.click(screen.getByRole('button', { name: /^run evaluation$/i }));
+    await user.click(screen.getByRole('button', { name: /scenario library/i }));
+    await user.click(screen.getByRole('tab', { name: /deterministic benchmark/i }));
+    await user.click(screen.getByRole('button', { name: /run deterministic benchmark/i }));
+    await user.click(await screen.findByRole('button', { name: /view results in console/i }));
     expect(await screen.findByText('BACKEND API RESPONSE')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /evaluation history/i }));
@@ -92,11 +97,14 @@ describe('AgentShield session-only evaluation history', () => {
     });
     render(<App />);
 
-    await user.click(screen.getByRole('button', { name: /^run evaluation$/i }));
-    expect(await screen.findByText('BACKEND API RESPONSE')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /scenario library/i }));
+    await user.click(screen.getByRole('tab', { name: /deterministic benchmark/i }));
+    await user.click(screen.getByRole('button', { name: /run deterministic benchmark/i }));
+    expect(await screen.findByRole('button', { name: /view results in console/i })).toBeInTheDocument();
 
-    await user.selectOptions(screen.getByRole('combobox', { name: /candidate agent/i }), 'v1.2');
-    await user.click(screen.getByRole('button', { name: /^run evaluation$/i }));
+    await user.selectOptions(screen.getByRole('combobox', { name: /candidate fixture/i }), 'v1.2');
+    await user.click(screen.getByRole('button', { name: /run deterministic benchmark/i }));
+    await user.click(await screen.findByRole('button', { name: /view results in console/i }));
     expect(await screen.findByText('BACKEND API RESPONSE')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /evaluation history/i }));
@@ -105,6 +113,6 @@ describe('AgentShield session-only evaluation history', () => {
     expect(within(historyTable).getByText('history-run-v1.2')).toBeInTheDocument();
     expect(within(historyTable).getByText('BLOCKED')).toBeInTheDocument();
     expect(within(historyTable).getByText('ALLOWED')).toBeInTheDocument();
-    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(fetch.mock.calls.filter(([u, init]) => String(u).includes('/evaluations') && init?.method === 'POST')).toHaveLength(2);
   });
 });

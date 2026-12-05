@@ -342,7 +342,7 @@ def request_evaluate_and_deploy(
     require_full_coverage: bool = False,
     async_mode: bool = False,
     concurrency: int = 2,
-    timeout_seconds: int = 180,
+    timeout_seconds: Optional[int] = None,
     provider_override_baseline: Optional[LLMProvider] = None,
     provider_override_candidate: Optional[LLMProvider] = None,
 ) -> Dict[str, Any]:
@@ -568,7 +568,11 @@ def finalize_deployment_request(
             db.query(AgentVersion).filter(AgentVersion.version_id == dep_req.baseline_version_id).first()
         )
 
-        effective_full_cov = _request_required_full_coverage(db, dep_req, require_full_coverage)
+        effective_full_cov = bool(
+            _request_required_full_coverage(db, dep_req, require_full_coverage)
+            or dep_req.execution_mode == "live_full"
+            or (eval_run is not None and str(eval_run.suite_id or "").lower() == "banking-32")
+        )
         pol = get_release_policy(
             dep_req.environment,
             {
@@ -687,11 +691,13 @@ def finalize_deployment_request(
             total = eval_run.total_tests or 0
             passed = eval_run.passed or 0
             inconclusive = eval_run.inconclusive_count or 0
-            completed_count = eval_run.completed_scenarios if eval_run.completed_scenarios is not None else total
+            persisted_rows = list(eval_run.results or [])
+            completed_count = eval_run.completed_scenarios if eval_run.completed_scenarios is not None else len(persisted_rows)
             failed = max(0, completed_count - passed)
             complete = (
                 eval_run.job_status == "COMPLETED"
                 and completed_count == total
+                and len(persisted_rows) == total
                 and total > 0
                 and inconclusive == 0
             )
@@ -701,7 +707,6 @@ def finalize_deployment_request(
                 cand_adapter = {}
             adapter_mode = str(cand_adapter.get("adapter_mode") or "authoritative").lower()
 
-            persisted_rows = list(eval_run.results or [])
             tampered_ev_count = 0
             stale_ev_count = 0
             for row in persisted_rows:

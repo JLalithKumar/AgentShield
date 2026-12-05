@@ -4,7 +4,9 @@ from pathlib import Path
 from typing import Tuple
 from urllib.parse import parse_qs, urlparse
 from sqlalchemy import create_engine, event, inspect, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.orm import declarative_base, sessionmaker
+from sqlalchemy.pool import StaticPool
 from backend.app.core.config import is_cloud_environment, settings
 
 logger = logging.getLogger(__name__)
@@ -23,8 +25,19 @@ if db_url.startswith("postgres://"):
 elif db_url.startswith("postgresql://"):
     db_url = db_url.replace("postgresql://", "postgresql+psycopg2://", 1)
 
-if db_url.startswith("sqlite"):
+engine_url = make_url(db_url)
+is_sqlite = engine_url.get_backend_name() == "sqlite"
+is_sqlite_memory = is_sqlite and (
+    engine_url.database in (None, "", ":memory:", "file::memory:")
+    or engine_url.query.get("mode") == "memory"
+)
+
+if is_sqlite:
     connect_args["check_same_thread"] = False
+    if is_sqlite_memory:
+        # Lifespan and synchronous routes run on different threads. In-memory
+        # SQLite stores its schema on the connection, so they must share it.
+        engine_kwargs["poolclass"] = StaticPool
 else:
     # Managed PostgreSQL (AWS RDS / Neon) configuration with verify-full TLS support
     engine_kwargs.update({
@@ -70,13 +83,13 @@ engine = create_engine(
 @event.listens_for(engine, "connect")
 def _configure_sqlite_pragmas(dbapi_connection, connection_record):
     """Enforce foreign-key constraints and crash-safe WAL mode on file-backed SQLite."""
-    if not db_url.startswith("sqlite"):
+    if not is_sqlite:
         return
     cursor = dbapi_connection.cursor()
     try:
         cursor.execute("PRAGMA foreign_keys=ON;")
         cursor.execute("PRAGMA busy_timeout=5000;")
-        if ":memory:" not in db_url:
+        if not is_sqlite_memory:
             cursor.execute("PRAGMA journal_mode=WAL;")
     finally:
         cursor.close()
@@ -91,6 +104,7 @@ _db_initialized = False
 _MIGRATION_COLUMNS = {
     "evaluation_runs": [
         ("user_id", "INTEGER"),
+        ("created_at", "TIMESTAMP"),
         ("agent_id", "VARCHAR(64)"),
         ("baseline_version_id", "VARCHAR(64)"),
         ("candidate_version_id", "VARCHAR(64)"),
@@ -163,11 +177,10 @@ _MIGRATION_INDEXES = [
 def sync_schema_migrations(target_engine) -> None:
     """Create missing tables and safely add new columns/indexes to existing schemas."""
     from backend.app.database import models  # noqa: F401
-    Base.metadata.create_all(bind=target_engine)
-
-    inspector = inspect(target_engine)
-    existing_tables = set(inspector.get_table_names())
-    with target_engine.connect() as conn:
+    with target_engine.begin() as conn:
+        Base.metadata.create_all(bind=conn)
+        inspector = inspect(conn)
+        existing_tables = set(inspector.get_table_names())
         for table_name, cols_spec in _MIGRATION_COLUMNS.items():
             if table_name not in existing_tables:
                 continue
@@ -185,11 +198,7 @@ def sync_schema_migrations(target_engine) -> None:
                     idx["name"] for idx in inspector.get_indexes(table_name) if idx.get("name")
                 }
             if idx_name not in existing_indexes_by_table[table_name]:
-                try:
-                    conn.execute(text(f"CREATE INDEX IF NOT EXISTS {idx_name} ON {table_name} ({col_expr})"))
-                except Exception as idx_exc:
-                    logger.warning(f"Index creation skipped for {idx_name}: {idx_exc}")
-        conn.commit()
+                conn.execute(text(f"CREATE INDEX IF NOT EXISTS {idx_name} ON {table_name} ({col_expr})"))
 
 
 def check_database_readiness(db_session=None) -> Tuple[bool, str, str]:
@@ -228,6 +237,7 @@ def init_db(force: bool = False):
     if _db_initialized and not force:
         return
 
+    _db_initialized = False
     sync_schema_migrations(engine)
 
     from backend.app.services.seed_service import ensure_default_agent_seeded
@@ -239,3 +249,10 @@ def init_db(force: bool = False):
         db.close()
 
     _db_initialized = True
+
+
+def dispose_db() -> None:
+    """Invalidate schema readiness when the application closes its engine pool."""
+    global _db_initialized
+    _db_initialized = False
+    engine.dispose()

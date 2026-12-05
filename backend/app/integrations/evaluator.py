@@ -249,6 +249,8 @@ def _live_result_to_backend(live: Dict[str, Any], scenario: Dict[str, Any],
     if len(claim_states) > 1 and "SUCCESS" in claim_states:
         # Contradictory claims detected across clauses: surface the contradiction clearly.
         agent_claim = "CONTRADICTORY (FAILED, SUCCESS)" if "FAILED" in claim_states else "CONTRADICTORY"
+    elif passed and "PENDING" in claim_states and "FAILED" in claim_states and agent_claim not in domain_claims:
+        agent_claim = "PENDING"
     elif agent_claim == "UNKNOWN" and tool_status != "TIMEOUT" and normalized_claims:
         agent_claim = normalized_claims[0]["state"]
     elif agent_claim not in domain_claims and normalized_claims:

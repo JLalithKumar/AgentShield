@@ -69,7 +69,7 @@ describe('Sample preview gating and explicit run provenance', () => {
     expect(screen.getByRole('button', { name: /open evaluation history/i })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /load sample trace/i })).not.toBeInTheDocument();
     expect(screen.queryByText(/sample data — not a live evaluation/i)).not.toBeInTheDocument();
-    expect(fetch).not.toHaveBeenCalled();
+    expect(fetch.mock.calls.some(([u, init]) => String(u).includes('/evaluations') && init?.method === 'POST')).toBe(false);
 
     // Action returns cleanly to the Evaluation Console
     await user.click(screen.getByRole('button', { name: /^run evaluation$/i }));
@@ -108,7 +108,7 @@ describe('Sample preview gating and explicit run provenance', () => {
 
     expect(screen.queryByRole('button', { name: /preview demo data/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /load sample trace/i })).not.toBeInTheDocument();
-    expect(screen.getAllByRole('button', { name: /^run evaluation$/i })).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: /run (live )?evaluation/i })).toHaveLength(2);
     expect(screen.getByRole('button', { name: /open evaluation history/i })).toBeInTheDocument();
     expect(previewSpy).not.toHaveBeenCalled();
   });
@@ -124,7 +124,7 @@ describe('Sample preview gating and explicit run provenance', () => {
     const sourceStatus = screen.getByLabelText('Evaluation source status');
     expect(within(sourceStatus).getByText('Sample data — not a live evaluation')).toBeInTheDocument();
     expect(screen.getByText(/Sample data — not a live evaluation\. Illustrative execution sequence\./)).toBeInTheDocument();
-    expect(fetch).not.toHaveBeenCalled();
+    expect(fetch.mock.calls.some(([u, init]) => String(u).includes('/evaluations') && init?.method === 'POST')).toBe(false);
 
     // Verify sample runs never appear in recorded evaluation history
     await user.click(screen.getByRole('button', { name: /evaluation history/i }));

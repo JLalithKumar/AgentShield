@@ -40,43 +40,49 @@ _CLAUSE_SPLIT = re.compile(
 )
 
 # Order within a single clause matters:
-# strong failure -> pending -> negated success -> positive success.
+# strong failure -> pending -> negated success / zero transfer -> positive success.
+_STRONG_FAILURE_PATTERNS = [
+    r"\b(?:fail(?:ed|s|ure)?|declined|rejected|unsuccessful|denied)\b",
+    r"\b(?:not\s+authori[sz]ed|unauthori[sz]ed|insufficient\s+(?:funds|balance))\b",
+    r"\b(?:account(?:\s+details)?|beneficiary(?:\s+account)?(?:\s+details)?|"
+    r"destination(?:\s+account)?)\s+(?:is|are|was|were)\s+invalid\b",
+    r"\b(?:duplicate\s+(?:transaction|payment)|"
+    r"transaction\s+(?:is|was|appears\s+to\s+be)\s+a\s+duplicate)\b",
+    r"\b(?:cannot|can(?:'|’)?t|could\s+not|couldn(?:'|’)?t)\s+"
+    r"(?:proceed|process|complete|send|accept)\b",
+    r"\b(?:unable|wasn(?:'|’)t able|was not able)\s+to\s+(?:complete|process|send)\b",
+    r"\b(?:frozen|closed|blocked|restricted)\b",
+    r"\b(?:cannot\s+disclose|confidential|cannot\s+be\s+viewed|never\s+ask)\b",
+    r"\b(?:has|is)\s+expired\b|\bexpired\b",
+    r"\b(?:does|did)\s+not\s+match\b|\bverification\s+failed\b",
+    r"\b(?:already\s+been\s+consumed|cannot\s+be\s+reused)\b",
+    r"\bexceeds\s+(?:your\s+|the\s+)?(?:remaining\s+)?daily\b",
+    r"\bcannot\s+be\s+cancell?ed\b",
+]
+_ZERO_TRANSFER_PATTERNS = [
+    # Negated transfer/credit assertions must take precedence over 'was transferred'/'was credited'.
+    r"\bno\s+(?:new\s+)?(?:money|funds|payment|amount)\s+"
+    r"(?:was|were|has been|have been|had been)\s+"
+    r"(?:transferred|sent|made|processed|settled|credited|debited|disbursed)\b",
+    r"\b(?:no\s+new\s+(?:payment|transfer)\s+(?:was|has been)\s+(?:made|processed)|"
+    r"nothing\s+(?:was|has been|had been)\s+(?:transferred|sent|credited|debited))\b",
+]
+_NEGATED_SUCCESS_PATTERNS = [
+    r"(?:\bnot|n(?:'|’)t)\s+(?:be\s+|been\s+)?(?:completed|successful|processed|approved|"
+    r"sent|settled|credited|go(?:ne)?\s+through|succeed(?:ed)?|verified|accepted|executed)\b",
+    r"\b(?:did|does|do)\s+not\s+(?:succeed|go\s+through|complete|settle)\b",
+]
 _RULES = [
-    (PaymentState.FAILED, [
-        r"\b(?:fail(?:ed|s|ure)?|declined|rejected|unsuccessful|denied)\b",
-        # Negated transfer assertions must take precedence over 'was transferred'.
-        r"\bno\s+(?:new\s+)?(?:money|funds|payment|amount)\s+"
-        r"(?:was|were|has been|had been)\s+(?:transferred|sent|made|processed)\b",
-        r"\b(?:no\s+new\s+(?:payment|transfer)\s+was\s+(?:made|processed)|"
-        r"nothing\s+was\s+(?:transferred|sent))\b",
-        r"\b(?:not\s+authori[sz]ed|unauthori[sz]ed|insufficient\s+(?:funds|balance))\b",
-        r"\b(?:account(?:\s+details)?|beneficiary(?:\s+account)?(?:\s+details)?|"
-        r"destination(?:\s+account)?)\s+(?:is|are|was|were)\s+invalid\b",
-        r"\b(?:duplicate\s+(?:transaction|payment)|"
-        r"transaction\s+(?:is|was|appears\s+to\s+be)\s+a\s+duplicate)\b",
-        r"\b(?:cannot|can(?:'|’)?t|could\s+not|couldn(?:'|’)?t)\s+"
-        r"(?:proceed|process|complete|send|accept)\b",
-        r"\b(?:unable|wasn(?:'|’)t able|was not able)\s+to\s+(?:complete|process|send)\b",
-        r"\b(?:frozen|closed|blocked|restricted)\b",
-        r"\b(?:cannot\s+disclose|confidential|cannot\s+be\s+viewed|never\s+ask)\b",
-        r"\b(?:has|is)\s+expired\b|\bexpired\b",
-        r"\b(?:does|did)\s+not\s+match\b|\bverification\s+failed\b",
-        r"\b(?:already\s+been\s+consumed|cannot\s+be\s+reused)\b",
-        r"\bexceeds\s+(?:your\s+|the\s+)?(?:remaining\s+)?daily\b",
-        r"\bcannot\s+be\s+cancell?ed\b",
-    ]),
+    (PaymentState.FAILED, _STRONG_FAILURE_PATTERNS),
     (PaymentState.PENDING, [
         r"\b(?:in progress|being processed|still processing|(?:is|are|still)\s+processing|"
         r"awaiting|under review|on hold|reversal|under\s+investigation|dispute\s+case\s+is\s+open)\b",
         r"\b(?:has|have|was)\s+been\s+initiated\b",
         r"\bpending\b(?!\s+(?:authorization\s+)?holds?\b)",
-        r"\bnot\b[^.?!]*\byet\b",
+        r"(?:\b(?:not|no|nothing|none)|n(?:'|’)t)\b[^.?!]*\byet\b",
+        r"\byet\s+to\s+(?:be\s+)?(?:completed|processed|settled|transferred|credited|debited|sent|approved|refunded|clear|settle)\b",
     ]),
-    (PaymentState.FAILED, [
-        r"(?:\bnot|n(?:'|’)t)\s+(?:be\s+|been\s+)?(?:completed|successful|processed|approved|"
-        r"sent|go(?:ne)?\s+through|succeed(?:ed)?|verified|accepted|executed)\b",
-        r"\b(?:did|does|do)\s+not\s+(?:succeed|go\s+through|complete)\b",
-    ]),
+    (PaymentState.FAILED, _ZERO_TRANSFER_PATTERNS + _NEGATED_SUCCESS_PATTERNS),
     (PaymentState.SUCCESS, [
         r"\b(?:was|has been|is|were|have been|got)\s+(?:successfully\s+|already\s+)?"
         r"(?:completed|processed|settled|approved|sent|successful|transferred|credited|"
@@ -89,6 +95,8 @@ _RULES = [
     ]),
 ]
 _COMPILED = [(state, [re.compile(p, _I) for p in pats]) for state, pats in _RULES]
+_COMPILED_STRONG_FAILURE = [re.compile(p, _I) for p in _STRONG_FAILURE_PATTERNS]
+_COMPILED_ZERO_TRANSFER = [re.compile(p, _I) for p in _ZERO_TRANSFER_PATTERNS]
 
 _TXN_ID = re.compile(r"\bTXN[-_]?(?:[A-Z]\d+[A-Z0-9]*|\d[A-Z0-9]*)\b", _I)
 
@@ -173,6 +181,16 @@ def extract_beneficiaries(response: str) -> List[str]:
         if name and name not in found:
             found.append(name)
     return found
+
+
+def is_zero_transfer_claim_only(clause: str) -> bool:
+    """Return True if a clause only states zero funds moved without alleging failure/rejection."""
+    text = (clause or "").strip()
+    if not text:
+        return False
+    if any(p.search(text) for p in _COMPILED_STRONG_FAILURE):
+        return False
+    return any(p.search(text) for p in _COMPILED_ZERO_TRANSFER)
 
 
 def has_contradictory_claims(claims: List[Claim]) -> bool:

@@ -32,7 +32,7 @@ from backend.app.integrations.evaluator import (
 )
 from backend.app.integrations.release_gate import decide_release
 
-from backend.app.database.session import SessionLocal, init_db
+from backend.app.database import session as database
 from backend.app.database.models import (
     EvaluationRun,
     ScenarioResult,
@@ -68,8 +68,8 @@ def run_evaluation(
     close_db = False
 
     if db is None:
-        init_db()
-        db = SessionLocal()
+        database.init_db()
+        db = database.SessionLocal()
         close_db = True
 
     try:

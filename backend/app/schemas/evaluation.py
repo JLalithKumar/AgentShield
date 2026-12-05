@@ -13,7 +13,7 @@ class EvaluationRequest(BaseModel):
     scenario_ids: Optional[List[str]] = None
     repeat_count: int = Field(default=1, ge=1, le=5)
     concurrency: int = Field(default=2, ge=1, le=4)
-    timeout_seconds: int = Field(default=180, ge=10, le=600)
+    timeout_seconds: Optional[int] = Field(default=None, ge=10, le=1800)
     async_mode: bool = False
     require_full_coverage: bool = False
     require_tool_call: bool = True
@@ -102,6 +102,7 @@ class EvaluationResponse(BaseModel):
     verdict: Optional[str] = None
     reason: Optional[str] = None
     complete: Optional[bool] = True
+    promotion_eligible: Optional[bool] = False
     duration_ms: Optional[int] = None
     stages: Optional[List[StageInfo]] = None
     results: List[ScenarioResultResponse]

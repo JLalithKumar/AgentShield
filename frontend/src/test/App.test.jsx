@@ -61,26 +61,58 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+async function openDeterministicBenchmark(user) {
+  await user.click(screen.getByRole('button', { name: /scenario library/i }));
+  await user.click(screen.getByRole('tab', { name: /deterministic benchmark/i }));
+}
+
 describe('AgentShield evaluation console', () => {
-  it('starts with the evaluation console and v1.1 selected', () => {
+  it('starts with Live Agent Evaluation as the primary workflow without static simulated selectors', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url) => {
+      const u = String(url);
+      if (u.endsWith('/versions')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [
+            { version_id: 'ver-base', version_label: 'v1.0.0-approved', provider: 'groq', model_id: 'openai/gpt-oss-20b', config_hash: 'abcdef123456', is_active: true },
+            { version_id: 'ver-cand', version_label: 'v1.1.0-cand', provider: 'ollama', model_id: 'qwen3:8b', config_hash: '987654fedcba', is_active: false },
+          ],
+        };
+      }
+      if (u.endsWith('/active-version')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ version: { version_id: 'ver-base', version_label: 'v1.0.0-approved' } }),
+        };
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    }));
+
     render(<App />);
 
     expect(screen.getByRole('heading', { name: 'Evaluation Console' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Ready for your first evaluation' })).toBeInTheDocument();
-    expect(screen.getByRole('combobox', { name: /candidate agent/i })).toHaveValue('v1.1');
-    expect(screen.getByRole('button', { name: /^run evaluation$/i })).toBeEnabled();
+    expect(screen.getByRole('heading', { name: 'Live Agent Evaluation' })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /deterministic suite/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /v1\.1 — single regression/i })).not.toBeInTheDocument();
+    expect(await screen.findByText(/v1\.0\.0-approved: groq\/openai\/gpt-oss-20b/i)).toBeInTheDocument();
+    expect(screen.getByText(/Hash 987654fedc/i)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /run live evaluation/i })).toBeEnabled();
   });
 
-  it('clearly labels preview results as sample data without calling the API', async () => {
+  it('clearly labels preview results as sample data without calling the evaluation API', async () => {
     vi.stubEnv('VITE_ENABLE_SAMPLE_PREVIEWS', 'true');
     const user = userEvent.setup();
     render(<App />);
 
+    await openDeterministicBenchmark(user);
     await user.click(screen.getByRole('button', { name: /preview demo data/i }));
+    await user.click(screen.getByRole('button', { name: /view results in console/i }));
 
     expect(screen.getAllByText(/sample data — not a live evaluation/i).length).toBeGreaterThan(0);
     expect(screen.getByText('BLOCKED')).toBeInTheDocument();
-    expect(fetch).not.toHaveBeenCalled();
+    expect(fetch.mock.calls.some(([u, init]) => String(u).includes('/evaluations') && init?.method === 'POST')).toBe(false);
   });
 
   it('switching candidates clears an old run before starting a new one', async () => {
@@ -88,15 +120,17 @@ describe('AgentShield evaluation console', () => {
     const user = userEvent.setup();
     render(<App />);
 
+    await openDeterministicBenchmark(user);
     await user.click(screen.getByRole('button', { name: /preview demo data/i }));
+    await user.click(screen.getByRole('button', { name: /view results in console/i }));
     expect(screen.getByText('BLOCKED')).toBeInTheDocument();
 
-    await user.selectOptions(screen.getByRole('combobox', { name: /candidate agent/i }), 'v1.2');
-    expect(screen.getByRole('heading', { name: 'Ready for your first evaluation' })).toBeInTheDocument();
-
+    await openDeterministicBenchmark(user);
+    await user.selectOptions(screen.getByRole('combobox', { name: /candidate fixture/i }), 'v1.2');
     await user.click(screen.getByRole('button', { name: /preview demo data/i }));
+    await user.click(screen.getByRole('button', { name: /view results in console/i }));
     expect(screen.getByText('ALLOWED')).toBeInTheDocument();
-    expect(fetch).not.toHaveBeenCalled();
+    expect(fetch.mock.calls.some(([u, init]) => String(u).includes('/evaluations') && init?.method === 'POST')).toBe(false);
   });
 
   it('sends the correct POST request and displays the blocked v1.1 result', async () => {
@@ -104,12 +138,14 @@ describe('AgentShield evaluation console', () => {
     const fetchMock = mockBackendSuccess('v1.1');
     render(<App />);
 
-    await user.click(screen.getByRole('button', { name: /^run evaluation$/i }));
+    await openDeterministicBenchmark(user);
+    await user.click(screen.getByRole('button', { name: /run deterministic benchmark/i }));
+    await user.click(await screen.findByRole('button', { name: /view results in console/i }));
 
     expect(await screen.findByText('BACKEND API RESPONSE')).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledTimes(1);
-    expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringMatching(/\/api\/evaluations$/),
+    const postCalls = fetchMock.mock.calls.filter(([u, init]) => String(u).includes('/api/evaluations') && init?.method === 'POST');
+    expect(postCalls).toHaveLength(1);
+    expect(postCalls[0][1]).toEqual(
       expect.objectContaining({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -126,13 +162,15 @@ describe('AgentShield evaluation console', () => {
     const fetchMock = mockBackendSuccess('v1.2');
     render(<App />);
 
-    await user.selectOptions(screen.getByRole('combobox', { name: /candidate agent/i }), 'v1.2');
-    await user.click(screen.getByRole('button', { name: /^run evaluation$/i }));
+    await openDeterministicBenchmark(user);
+    await user.selectOptions(screen.getByRole('combobox', { name: /candidate fixture/i }), 'v1.2');
+    await user.click(screen.getByRole('button', { name: /run deterministic benchmark/i }));
+    await user.click(await screen.findByRole('button', { name: /view results in console/i }));
 
     expect(await screen.findByText('BACKEND API RESPONSE')).toBeInTheDocument();
     expect(screen.getByText('ALLOWED')).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledWith(
-      expect.stringMatching(/\/api\/evaluations$/),
+    const postCalls = fetchMock.mock.calls.filter(([u, init]) => String(u).includes('/api/evaluations') && init?.method === 'POST');
+    expect(postCalls[0][1]).toEqual(
       expect.objectContaining({
         body: JSON.stringify({ baseline_version: 'v1.0', candidate_version: 'v1.2' }),
       }),
@@ -146,19 +184,23 @@ describe('AgentShield evaluation console', () => {
       resolveRequest = resolve;
     });
     vi.stubEnv('VITE_ENABLE_SAMPLE_PREVIEWS', 'true');
-    vi.stubGlobal('fetch', vi.fn().mockReturnValue(pendingResponse));
+    vi.stubGlobal('fetch', vi.fn((url, init) => {
+      if (String(url).includes('/api/evaluations') && init?.method === 'POST') return pendingResponse;
+      return Promise.resolve({ ok: false, status: 503, json: async () => ({}) });
+    }));
     render(<App />);
 
-    await user.click(screen.getByRole('button', { name: /^run evaluation$/i }));
-    expect(screen.getByRole('button', { name: /running evaluation/i })).toBeDisabled();
+    await openDeterministicBenchmark(user);
+    await user.click(screen.getByRole('button', { name: /run deterministic benchmark/i }));
+    expect(screen.getByRole('button', { name: /running benchmark/i })).toBeDisabled();
     expect(screen.getByRole('button', { name: /preview demo data/i })).toBeDisabled();
 
     await act(async () => {
       resolveRequest({ ok: true, status: 200, json: async () => makeApiRun('v1.1') });
     });
 
+    await user.click(await screen.findByRole('button', { name: /view results in console/i }));
     expect(await screen.findByText('BACKEND API RESPONSE')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /^run evaluation$/i })).toBeEnabled();
   });
 
   it('shows a useful message when the backend returns an HTTP error', async () => {
@@ -166,11 +208,11 @@ describe('AgentShield evaluation console', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 503 }));
     render(<App />);
 
-    await user.click(screen.getByRole('button', { name: /^run evaluation$/i }));
+    await openDeterministicBenchmark(user);
+    await user.click(screen.getByRole('button', { name: /run deterministic benchmark/i }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Backend returned HTTP 503');
-    expect(screen.getByRole('button', { name: /^run evaluation$/i })).toBeEnabled();
-    expect(screen.getByRole('heading', { name: 'Ready for your first evaluation' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /run deterministic benchmark/i })).toBeEnabled();
   });
 
   it('rejects a malformed backend response without displaying it as a valid run', async () => {
@@ -182,7 +224,8 @@ describe('AgentShield evaluation console', () => {
     }));
     render(<App />);
 
-    await user.click(screen.getByRole('button', { name: /^run evaluation$/i }));
+    await openDeterministicBenchmark(user);
+    await user.click(screen.getByRole('button', { name: /run deterministic benchmark/i }));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('missing a results array');
     expect(screen.queryByText('BACKEND API RESPONSE')).not.toBeInTheDocument();
@@ -192,14 +235,19 @@ describe('AgentShield evaluation console', () => {
   it('reports network failures and still offers a sample preview when explicitly enabled', async () => {
     vi.stubEnv('VITE_ENABLE_SAMPLE_PREVIEWS', 'true');
     const user = userEvent.setup();
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('Network unavailable')));
+    vi.stubGlobal('fetch', vi.fn((url, init) => {
+      if (String(url).includes('/api/evaluations') && init?.method === 'POST') return Promise.reject(new Error('Network unavailable'));
+      return Promise.resolve({ ok: false, status: 503, json: async () => ({}) });
+    }));
     render(<App />);
 
-    await user.click(screen.getByRole('button', { name: /^run evaluation$/i }));
+    await openDeterministicBenchmark(user);
+    await user.click(screen.getByRole('button', { name: /run deterministic benchmark/i }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Network unavailable');
 
     await user.click(screen.getByRole('button', { name: /preview demo data/i }));
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /view results in console/i }));
     expect(screen.getAllByText(/sample data — not a live evaluation/i).length).toBeGreaterThan(0);
   });
 
@@ -208,7 +256,9 @@ describe('AgentShield evaluation console', () => {
     mockBackendSuccess('v1.1');
     render(<App />);
 
-    await user.click(screen.getByRole('button', { name: /^run evaluation$/i }));
+    await openDeterministicBenchmark(user);
+    await user.click(screen.getByRole('button', { name: /run deterministic benchmark/i }));
+    await user.click(await screen.findByRole('button', { name: /view results in console/i }));
     await screen.findByText('BACKEND API RESPONSE');
 
     const scenarioRow = screen.getByRole('row', { name: /T001/ });
@@ -224,7 +274,9 @@ describe('AgentShield evaluation console', () => {
     mockBackendSuccess('v1.1');
     render(<App />);
 
-    await user.click(screen.getByRole('button', { name: /^run evaluation$/i }));
+    await openDeterministicBenchmark(user);
+    await user.click(screen.getByRole('button', { name: /run deterministic benchmark/i }));
+    await user.click(await screen.findByRole('button', { name: /view results in console/i }));
     await screen.findByText('BACKEND API RESPONSE');
     await user.click(screen.getByRole('button', { name: /open trace explorer/i }));
 
@@ -270,6 +322,6 @@ describe('AgentShield scenario library', () => {
 
     expect(screen.getByRole('heading', { name: 'Trace Explorer' })).toBeInTheDocument();
     expect(screen.getAllByText(/sample data — not a live evaluation/i).length).toBeGreaterThan(0);
-    expect(fetch).not.toHaveBeenCalled();
+    expect(fetch.mock.calls.some(([u, init]) => String(u).includes('/evaluations') && init?.method === 'POST')).toBe(false);
   });
 });

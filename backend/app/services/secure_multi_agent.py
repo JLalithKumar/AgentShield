@@ -92,7 +92,8 @@ class _NativeAdapter:
 
 def run_secure_multi_agent(*, db, version, customer_input, channel, fixture_id,
                            fixture, provider, tool_executor, execution_id,
-                           enabled_tools, adapter_config):
+                           enabled_tools, adapter_config,
+                           db_session_factory=None, db_lock=None):
     """Return the existing AgentLoopResult contract plus observable ordered events.
 
     Deliberately unavailable for customer serving and deployment until validated.
@@ -107,7 +108,7 @@ def run_secure_multi_agent(*, db, version, customer_input, channel, fixture_id,
         scenario_id=fixture_id, execution_mode="secure_multi_agent")
     component = "coordinator"
     try:
-        if db is None or channel not in {"evaluation", "playground"}:
+        if (db is None and db_session_factory is None) or channel not in {"evaluation", "playground"}:
             raise ValueError("Multi-agent mode requires persisted sandbox evaluation or playground execution.")
         if fixture is not None and (channel != "evaluation" or not fixture_id):
             raise ValueError("Fixture evidence is restricted to identified evaluation scenarios.")
@@ -185,7 +186,19 @@ def run_secure_multi_agent(*, db, version, customer_input, channel, fixture_id,
         result.agent_visible_results.append(visible)
         trace.add(component, "receipt_issued", "COMPLETED", {"receipt_id": rid})
         component = "evidence_verifier"
-        saved = get_receipt_by_id(db, rid) if rid else None
+        if rid:
+            if db is not None:
+                saved = get_receipt_by_id(db, rid)
+            else:
+                from contextlib import nullcontext
+                with (db_lock if db_lock is not None else nullcontext()):
+                    rdb = db_session_factory()
+                    try:
+                        saved = get_receipt_by_id(rdb, rid)
+                    finally:
+                        rdb.close()
+        else:
+            saved = None
         if not saved or any(saved.get(k) != v for k,v in {
             "execution_id": execution_id, "correlation_id": correlation,
             "agent_version_id": version.version_id, "tool_name": name,

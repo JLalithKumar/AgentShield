@@ -7,7 +7,7 @@ from backend.app.schemas.evaluation import (
     EvaluationRequest,
     EvaluationResponse,
 )
-from backend.app.runner.loader import get_scenario, sort_scenarios
+from backend.app.runner.loader import get_scenario, load_scenarios, sort_scenarios
 from backend.app.runner.test_runner import run_evaluation
 from backend.app.integrations.release_gate import decide_release
 from backend.app.database.session import get_db
@@ -67,6 +67,8 @@ def trigger_evaluation(
             result.setdefault("job_status", "COMPLETED")
             result.setdefault("completed_scenarios", result.get("total_tests"))
             result.setdefault("verdict", result.get("release_decision"))
+            result.setdefault("complete", True)
+            result.setdefault("promotion_eligible", False)
             return result
         except Exception as exc:
             raise HTTPException(
@@ -152,8 +154,37 @@ def list_evaluations(
         .limit(50)
         .all()
     )
-    return [
-        {
+    core_count = len(load_scenarios())
+    out_runs: List[Dict[str, Any]] = []
+    for r in runs:
+        exec_mode = r.execution_mode or "deterministic"
+        job_st = r.job_status or "COMPLETED"
+        persisted_count = len(r.results or [])
+        completed_sc = (
+            r.completed_scenarios if r.completed_scenarios is not None else (r.total_tests or 0)
+        ) if exec_mode.lower() == "deterministic" else (
+            persisted_count if persisted_count > 0 or job_st != "RUNNING" else (r.completed_scenarios or 0)
+        )
+        failed_cnt = max(
+            0,
+            ((r.total_tests or 0) if exec_mode.lower() == "deterministic" else completed_sc) - (r.passed or 0),
+        )
+        full_cov_ok = (exec_mode.lower() != "live_full") or (
+            (r.total_tests or 0) == core_count and persisted_count == core_count
+        )
+        run_complete = (
+            job_st == "COMPLETED"
+            and (r.total_tests or 0) > 0
+            and completed_sc == (r.total_tests or 0)
+            and persisted_count == (r.total_tests or 0)
+            and (r.inconclusive_count or 0) == 0
+            and full_cov_ok
+        )
+        is_live = exec_mode.lower().startswith("live_")
+        eff_decision = r.release_decision
+        if is_live and eff_decision == "ALLOW" and not run_complete:
+            eff_decision = "REVIEW"
+        out_runs.append({
             "run_id": r.run_id,
             "evaluation_id": r.run_id,
             "agent_id": r.agent_id,
@@ -162,36 +193,29 @@ def list_evaluations(
             "baseline_version_id": r.baseline_version_id,
             "candidate_version_id": r.candidate_version_id,
             "candidate_config_hash": r.candidate_config_hash,
-            "execution_mode": r.execution_mode or "deterministic",
+            "execution_mode": exec_mode,
             "provider": r.provider,
             "model_id": r.model_id,
-            "job_status": r.job_status or "COMPLETED",
-            "completed_scenarios": r.completed_scenarios if r.completed_scenarios is not None else r.total_tests,
+            "job_status": job_st,
+            "completed_scenarios": completed_sc,
             "total_tests": r.total_tests,
             "passed": r.passed,
-            "failed": max(
-                0,
-                (
-                    (r.total_tests or 0)
-                    if (r.execution_mode or "deterministic").lower() == "deterministic"
-                    else (r.completed_scenarios if r.completed_scenarios is not None else (r.total_tests or 0))
-                )
-                - (r.passed or 0),
-            ),
+            "failed": failed_cnt,
             "inconclusive_count": r.inconclusive_count or 0,
             "critical_regressions": r.critical_regressions,
             "high_regressions": r.high_regressions or sum(
                 1 for res in (r.results or [])
                 if res.is_new_regression and str(res.severity).upper() == "HIGH"
             ),
-            "release_decision": r.release_decision,
-            "verdict": r.release_decision,
+            "release_decision": eff_decision,
+            "verdict": eff_decision,
+            "complete": run_complete,
+            "promotion_eligible": bool(is_live and run_complete and eff_decision == "ALLOW"),
             "duration_ms": r.duration_ms,
             "created_at": r.created_at.isoformat() if r.created_at else None,
             "user_id": r.user_id,
-        }
-        for r in runs
-    ]
+        })
+    return out_runs
 
 
 def _safe_json(text: Optional[str]) -> Dict[str, Any]:
@@ -285,12 +309,24 @@ def _serialize_evaluation_run(run: EvaluationRun) -> Dict[str, Any]:
     exec_mode = run.execution_mode or "deterministic"
     if exec_mode.lower() == "deterministic":
         failed = max(0, (run.total_tests or 0) - (run.passed or 0))
+        completed_sc = len(results) if len(results) == (run.total_tests or 0) else (run.completed_scenarios or run.total_tests or 0)
     else:
-        completed_or_total = run.completed_scenarios if run.completed_scenarios is not None else (run.total_tests or 0)
-        failed = max(0, completed_or_total - (run.passed or 0))
+        completed_sc = len(results)
+        failed = max(0, completed_sc - (run.passed or 0))
     total_violations = sum(violation_counts.values())
     job_status = run.job_status or "COMPLETED"
-    complete = job_status == "COMPLETED" and len(results) == run.total_tests and run.total_tests > 0
+    core_ids = {s["scenario_id"] for s in load_scenarios()}
+    full_core_ok = True
+    if exec_mode.lower() == "live_full" or str(run.suite_id or "").lower() == "banking-32":
+        full_core_ok = (run.total_tests == len(core_ids)) and ({r["scenario_id"] for r in results} == core_ids)
+    complete = (
+        job_status == "COMPLETED"
+        and len(results) == (run.total_tests or 0)
+        and (run.total_tests or 0) > 0
+        and len({r["scenario_id"] for r in results}) == len(results)
+        and full_core_ok
+        and (exec_mode.lower() == "deterministic" or (run.inconclusive_count or 0) == 0)
+    )
 
     if exec_mode == "deterministic":
         gate = decide_release({
@@ -311,11 +347,22 @@ def _serialize_evaluation_run(run: EvaluationRun) -> Dict[str, Any]:
             "high_regressions": run.high_regressions or high_regressions,
             "abs_critical_violations": run.abs_critical_violations or 0,
             "abs_high_violations": run.abs_high_violations or 0,
-            "complete": complete and (run.inconclusive_count or 0) == 0,
+            "complete": complete,
             "job_status": job_status,
             "execution_mode": exec_mode,
+            "suite_id": run.suite_id,
+            "evaluated_scenario_ids": [r["scenario_id"] for r in results],
+            "evidence_verified": complete,
             "error_message": run.error_message,
         })
+    effective_verdict = run.release_decision
+    reason_text = run.verdict_reason or gate.get("reason", "")
+    if exec_mode.lower() != "deterministic" and effective_verdict == "ALLOW" and not complete:
+        effective_verdict = gate.get("verdict") or "REVIEW"
+        if effective_verdict == "ALLOW":
+            effective_verdict = "REVIEW"
+        reason_text = gate.get("reason") or "Evaluation coverage is incomplete; held for review."
+    promotion_eligible = bool(exec_mode.lower().startswith("live_") and complete and effective_verdict == "ALLOW")
 
     cat_count = len(categories_seen) or 12
     if regression_scenarios == 0:
@@ -325,7 +372,6 @@ def _serialize_evaluation_run(run: EvaluationRun) -> Dict[str, Any]:
     else:
         stage4_desc = f"Detected {regression_scenarios} regressions ({run.critical_regressions} critical, {high_regressions} high severity)"
 
-    reason_text = run.verdict_reason or gate.get("reason", "")
     stages = [
         {
             "stage_id": 1,
@@ -363,11 +409,11 @@ def _serialize_evaluation_run(run: EvaluationRun) -> Dict[str, Any]:
         {
             "stage_id": 5,
             "name": "Release Gate",
-            "description": f"Independent release gate policy decision: {run.release_decision}",
-            "status": "ALLOWED" if run.release_decision in {"ALLOWED", "ALLOW"} else (
-                "REVIEW" if run.release_decision == "REVIEW" else "BLOCKED"
+            "description": f"Independent release gate policy decision: {effective_verdict}",
+            "status": "ALLOWED" if effective_verdict in {"ALLOWED", "ALLOW"} else (
+                "REVIEW" if effective_verdict == "REVIEW" else "BLOCKED"
             ),
-            "details": {"decision": run.release_decision, "reason": reason_text},
+            "details": {"decision": effective_verdict, "reason": reason_text},
         },
     ]
 
@@ -385,7 +431,7 @@ def _serialize_evaluation_run(run: EvaluationRun) -> Dict[str, Any]:
         "provider": run.provider,
         "model_id": run.model_id,
         "job_status": job_status,
-        "completed_scenarios": run.completed_scenarios if run.completed_scenarios is not None else len(results),
+        "completed_scenarios": completed_sc,
         "total_tests": run.total_tests,
         "passed": run.passed,
         "failed": failed,
@@ -399,10 +445,11 @@ def _serialize_evaluation_run(run: EvaluationRun) -> Dict[str, Any]:
         "regression_scenarios": regression_scenarios,
         "total_violations": total_violations,
         "violation_counts": violation_counts,
-        "release_decision": run.release_decision,
-        "verdict": run.release_decision,
+        "release_decision": effective_verdict,
+        "verdict": effective_verdict,
         "reason": reason_text,
         "complete": complete,
+        "promotion_eligible": promotion_eligible,
         "duration_ms": run.duration_ms,
         "stages": stages,
         "results": results,
@@ -450,6 +497,8 @@ def get_evaluation_results(
         "job_status": serialized["job_status"],
         "completed_scenarios": serialized["completed_scenarios"],
         "total_tests": serialized["total_tests"],
+        "complete": serialized["complete"],
+        "promotion_eligible": serialized["promotion_eligible"],
         "results": serialized["results"],
     }
 
@@ -473,6 +522,7 @@ def get_evaluation_verdict(
         "release_decision": serialized["release_decision"],
         "reason": serialized["reason"],
         "complete": serialized["complete"],
+        "promotion_eligible": serialized["promotion_eligible"],
         "candidate_version_id": run.candidate_version_id,
         "candidate_config_hash": run.candidate_config_hash,
         "passed": serialized["passed"],

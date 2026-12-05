@@ -560,16 +560,25 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
     setDeployResult(null);
     setBanner({ tone: 'blue', text: `Submitting candidate to AgentShield Release Gate V2 (${governanceEnv})...` });
     try {
-      const out = await apiRequest(API_ENDPOINTS.deployments, {
+      const useAsync = deployMode === 'live_full';
+      let out = await apiRequest(API_ENDPOINTS.deployments, {
         method: 'POST',
         body: JSON.stringify({
           agent_id: actionAgentId,
           candidate_version_id: targetId,
           environment: governanceEnv,
           execution_mode: deployMode,
-          async_mode: false,
+          timeout_seconds: deployMode === 'live_full' ? 600 : 300,
+          async_mode: useAsync,
         }),
       });
+      const terminalDeploy = new Set(['PROMOTED', 'BLOCKED', 'REVIEW_REQUIRED', 'FAILED', 'ROLLED_BACK']);
+      const depId = out.deployment_id || out.request_id;
+      for (let i = 0; i < 750 && depId && !terminalDeploy.has(out.status); i += 1) {
+        await new Promise((r) => setTimeout(r, 800));
+        if (selectedAgentRef.current !== actionAgentId) return;
+        out = await apiRequest(API_ENDPOINTS.deploymentDetails(depId));
+      }
       if (selectedAgentRef.current !== actionAgentId) return;
       setDeployResult(out);
       setBanner({
@@ -598,7 +607,8 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
     setBanner({ tone: 'blue', text: 'Submitting candidate to AgentShield safety evaluation (no auto-promotion)...' });
     try {
       const governanceEnv = activeDeployment?.environment || agent?.environment || 'sandbox';
-      const evalOut = await apiRequest(API_ENDPOINTS.evaluations, {
+      const useAsync = deployMode === 'live_full';
+      let evalOut = await apiRequest(API_ENDPOINTS.evaluations, {
         method: 'POST',
         body: JSON.stringify({
           agent_id: actionAgentId,
@@ -606,12 +616,32 @@ export default function AgentStudioWorkspace({ view, onNavigate, onOpenShieldRun
           candidate_version_id: targetId,
           environment: governanceEnv,
           execution_mode: deployMode,
-          async_mode: false,
+          timeout_seconds: deployMode === 'live_full' ? 600 : 300,
+          async_mode: useAsync,
         }),
       });
+      const evalId = evalOut.evaluation_id || evalOut.run_id;
+      const terminalJobs = new Set(['COMPLETED', 'FAILED', 'CANCELLED']);
+      for (let i = 0; i < 750 && evalId && evalOut.job_status && !terminalJobs.has(evalOut.job_status); i += 1) {
+        await new Promise((r) => setTimeout(r, 800));
+        if (selectedAgentRef.current !== actionAgentId) return;
+        const vOut = await apiRequest(API_ENDPOINTS.evaluationVerdict(evalId));
+        if (terminalJobs.has(vOut.job_status)) {
+          evalOut = await apiRequest(API_ENDPOINTS.evaluationDetails(evalId));
+          break;
+        }
+      }
       if (selectedAgentRef.current !== actionAgentId) return;
+      const resultsLen = Array.isArray(evalOut.results) ? evalOut.results.length : (evalOut.completed_scenarios ?? evalOut.total_tests ?? 0);
+      const completedCount = evalOut.completed_scenarios ?? resultsLen;
+      const evalComplete = evalOut.complete !== false
+        && evalOut.job_status !== 'FAILED'
+        && evalOut.job_status !== 'CANCELLED'
+        && (!evalOut.total_tests || (completedCount === evalOut.total_tests && resultsLen === evalOut.total_tests))
+        && evalOut.promotion_eligible !== false;
       const label = releaseLabel(evalOut);
-      const verdict = label === 'ALLOWED' ? 'ALLOW' : label === 'BLOCKED' ? 'BLOCK' : label;
+      let verdict = label === 'ALLOWED' ? 'ALLOW' : label === 'BLOCKED' ? 'BLOCK' : label;
+      if (verdict === 'ALLOW' && !evalComplete) verdict = 'REVIEW';
       setDeployResult({
         request_id: evalOut.evaluation_id || evalOut.run_id,
         evaluation_id: evalOut.evaluation_id || evalOut.run_id,

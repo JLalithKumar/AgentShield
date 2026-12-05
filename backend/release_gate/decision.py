@@ -185,6 +185,7 @@ def decide_release_v2(evaluation_summary: dict, policy: Optional[dict] = None) -
 
     complete = evaluation_summary.get("complete")
     execution_mode = str(evaluation_summary.get("execution_mode") or "deterministic").lower()
+    suite_id = str(evaluation_summary.get("suite_id") or "").strip().lower()
     evaluator_error = evaluation_summary.get("error_message")
     missing_credentials = bool(evaluation_summary.get("missing_credentials", False))
     evidence_verified = evaluation_summary.get("evidence_verified") is True
@@ -291,7 +292,10 @@ def decide_release_v2(evaluation_summary: dict, policy: Optional[dict] = None) -
     ):
         return _v2_result("REVIEW", "Synthetic detector benchmarks cannot authorize promotion.", 0, pol, coverage_satisfied=False)
 
-    if pol["require_full_coverage"]:
+    require_full_suite = bool(pol["require_full_coverage"] or execution_mode == "live_full" or suite_id == "banking-32")
+    eval_ids: Optional[set] = None
+    required_ids: Optional[set] = None
+    if require_full_suite:
         required_count, required_ids = resolve_required_scenarios(evaluation_summary, pol)
         if not required_ids or not isinstance(evaluation_summary.get("evaluated_scenario_ids"), list):
             return _v2_result(
@@ -343,7 +347,7 @@ def decide_release_v2(evaluation_summary: dict, policy: Optional[dict] = None) -
                         coverage_satisfied=False,
                     )
 
-    if pol["require_full_coverage"] and eval_ids != required_ids:
+    if require_full_suite and eval_ids != required_ids:
         return _v2_result("REVIEW", "Unexpected scenario identities outside the required suite.", 0, pol, coverage_satisfied=False)
 
     if passed != total:

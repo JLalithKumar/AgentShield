@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 import json
 import random
 import re
+import threading
 import time
 from typing import Any, Dict, List, Optional, Protocol
 from urllib.parse import urlparse
@@ -337,6 +338,8 @@ class GroqProvider:
     """Groq Cloud OpenAI-compatible provider with env-only credentials and rate-limit backoff."""
 
     provider_name = "groq"
+    _cooldown_lock = threading.Lock()
+    _cooldown_until: Dict[str, float] = {}
 
     def __init__(self, config: Optional[RuntimeConfig] = None):
         self.config = config or RuntimeConfig()
@@ -348,6 +351,27 @@ class GroqProvider:
             "Authorization": f"Bearer {self.api_key}",
             "Content-Type": "application/json",
         }
+
+    def _cooldown_key(self) -> str:
+        return f"{self.base_url}:{hash(self.api_key)}"
+
+    def _wait_shared_cooldown(self) -> None:
+        key = self._cooldown_key()
+        with self._cooldown_lock:
+            until = self._cooldown_until.get(key, 0.0)
+        delay = until - time.monotonic()
+        if delay > 0:
+            time.sleep(min(25.0, delay))
+
+    def _note_shared_cooldown(self, delay_seconds: float) -> None:
+        if delay_seconds <= 0:
+            return
+        key = self._cooldown_key()
+        target = time.monotonic() + min(25.0, delay_seconds)
+        with self._cooldown_lock:
+            current = self._cooldown_until.get(key, 0.0)
+            if target > current:
+                self._cooldown_until[key] = target
 
     def health(self) -> Dict[str, Any]:
         if not self.api_key:
@@ -467,10 +491,17 @@ class GroqProvider:
             payload["tool_choice"] = "auto"
 
         max_retries = max(1, int(self.config.max_retries))
+        max_rate_limit_attempts = max_retries if max_retries < 3 else max(max_retries, 5)
+        total_budget = max(float(timeout), 30.0)
+        req_start = time.monotonic()
         last_error: Optional[Exception] = None
+        attempt = 0
 
-        for attempt in range(max_retries):
+        while attempt < max_rate_limit_attempts:
+            is_transient_allowed = attempt + 1 < max_retries
+            is_rate_limit_allowed = attempt + 1 < max_rate_limit_attempts
             try:
+                self._wait_shared_cooldown()
                 resp = requests.post(
                     f"{self.base_url}/chat/completions",
                     headers=self._headers(),
@@ -479,14 +510,16 @@ class GroqProvider:
                 )
             except requests.exceptions.Timeout as exc:
                 last_error = ProviderUnavailableError(f"Groq request timed out after {timeout}s")
-                if attempt + 1 < max_retries:
+                if is_transient_allowed:
                     self._sleep_backoff(attempt)
+                    attempt += 1
                     continue
                 raise last_error from exc
             except requests.exceptions.RequestException as exc:
                 last_error = ProviderUnavailableError(f"Groq network error: {exc}")
-                if attempt + 1 < max_retries:
+                if is_transient_allowed:
                     self._sleep_backoff(attempt)
+                    attempt += 1
                     continue
                 raise last_error from exc
 
@@ -496,13 +529,20 @@ class GroqProvider:
 
             if resp.status_code == 429 or resp.status_code >= 500:
                 retry_after = resp.headers.get("Retry-After")
-                if attempt + 1 < max_retries:
-                    self._sleep_backoff(attempt, retry_after=retry_after)
-                    continue
                 if resp.status_code == 429:
+                    delay = self._compute_backoff(attempt, retry_after=retry_after, rate_limited=True)
+                    if is_rate_limit_allowed and (time.monotonic() - req_start) + delay <= total_budget * 2.0:
+                        self._note_shared_cooldown(delay)
+                        time.sleep(delay)
+                        attempt += 1
+                        continue
                     raise ProviderRateLimitError(
-                        f"Groq rate limit exceeded (HTTP 429) after {max_retries} attempts."
+                        f"Groq rate limit exceeded (HTTP 429) after {attempt + 1} attempts."
                     )
+                if is_transient_allowed:
+                    self._sleep_backoff(attempt, retry_after=retry_after)
+                    attempt += 1
+                    continue
                 raise ProviderUnavailableError(
                     f"Groq API returned HTTP {resp.status_code}: {resp.text[:400]}"
                 )
@@ -609,14 +649,25 @@ class GroqProvider:
         raise last_error or ProviderUnavailableError("Groq invocation failed.")
 
     @staticmethod
-    def _sleep_backoff(attempt: int, retry_after: Optional[str] = None) -> None:
-        delay = min(8.0, (0.5 * (2 ** attempt)) + random.uniform(0.05, 0.35))
+    def _compute_backoff(
+        attempt: int,
+        retry_after: Optional[str] = None,
+        *,
+        rate_limited: bool = False,
+    ) -> float:
+        cap = 25.0 if rate_limited else 12.0
+        base = 1.0 if rate_limited else 0.5
+        delay = min(15.0 if rate_limited else 8.0, (base * (2 ** attempt)) + random.uniform(0.05, 0.35))
         if retry_after:
             try:
-                delay = min(12.0, max(0.2, float(retry_after)))
+                delay = min(cap, max(0.2, float(retry_after)))
             except ValueError:
                 pass
-        time.sleep(delay)
+        return delay
+
+    @classmethod
+    def _sleep_backoff(cls, attempt: int, retry_after: Optional[str] = None) -> None:
+        time.sleep(cls._compute_backoff(attempt, retry_after=retry_after, rate_limited=False))
 
 
 def get_provider(provider_name: str, config: Optional[RuntimeConfig] = None) -> LLMProvider:

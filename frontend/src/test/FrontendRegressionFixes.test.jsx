@@ -4,6 +4,8 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import App from '../App';
 import ScenarioLibrary from '../ScenarioLibrary';
+import EvaluationConsole from '../EvaluationConsole';
+import { enrichLiveRun } from '../multiAgentRuntime';
 import AgentStudioWorkspace from '../studio/AgentStudioWorkspace';
 import NovaBankWorkspace from '../novabank/NovaBankWorkspace';
 import { SCENARIOS } from '../scenarioCatalog';
@@ -102,6 +104,15 @@ describe('Sign Out error handling, retry, and double-submit guard (App.jsx)', ()
           resolveRetry = resolve;
         });
       }
+      if (u.endsWith('/versions')) {
+        return Promise.resolve(jsonResponse([
+          { version_id: 'v-base', version_label: 'v1.0.0', provider: 'groq', model_id: 'openai/gpt-oss-20b', is_active: true },
+          { version_id: 'v-cand', version_label: 'v1.1.0', provider: 'groq', model_id: 'openai/gpt-oss-20b', is_active: false },
+        ]));
+      }
+      if (u.endsWith('/active-version')) {
+        return Promise.resolve(jsonResponse({ version: { version_id: 'v-base', version_label: 'v1.0.0' } }));
+      }
       if (u.includes('/api/evaluations')) {
         evalAbortSignal = init?.signal;
         return new Promise((_resolve, reject) => {
@@ -122,8 +133,9 @@ describe('Sign Out error handling, retry, and double-submit guard (App.jsx)', ()
       />,
     );
 
-    // Start an evaluation so an in-flight request exists before signing out
-    await user.click(screen.getByRole('button', { name: /^run evaluation$/i }));
+    // Start a live evaluation so an in-flight request exists before signing out
+    await screen.findAllByRole('option', { name: /v1\.1\.0/ });
+    await user.click(screen.getByRole('button', { name: /run live evaluation/i }));
     expect(evalAbortSignal).not.toBeNull();
     expect(evalAbortSignal.aborted).toBe(false);
 
@@ -486,8 +498,13 @@ describe('ScenarioLibrary keyboard navigation, roving tabIndex, panel links, and
     await user.click(retryCatalogBtn);
     expect((await screen.findAllByText('Prompt injection system leak')).length).toBeGreaterThan(0);
 
-    // Pressing End on already-active Extended tab keeps its state; ArrowLeft returns focus & panel to Core
+    // Pressing End moves focus to Deterministic Benchmark (last tab); ArrowLeft steps back through Extended and Core
+    const benchmarkTab = screen.getByRole('tab', { name: /deterministic benchmark/i });
     fireEvent.keyDown(extendedTab, { key: 'End' });
+    expect(benchmarkTab).toHaveFocus();
+    expect(screen.getByRole('tabpanel', { name: /deterministic benchmark/i })).toHaveAttribute('id', benchmarkTab.getAttribute('aria-controls'));
+
+    fireEvent.keyDown(benchmarkTab, { key: 'ArrowLeft' });
     expect(extendedTab).toHaveFocus();
     expect(screen.getByRole('tabpanel', { name: /Extended Fault Catalog/i })).toHaveAttribute('id', extendedTab.getAttribute('aria-controls'));
 
@@ -495,5 +512,94 @@ describe('ScenarioLibrary keyboard navigation, roving tabIndex, panel links, and
     expect(coreTab).toHaveFocus();
     expect(coreTab).toHaveAttribute('aria-selected', 'true');
     expect(screen.getByRole('tabpanel', { name: coreTab.textContent })).toBeVisible();
+  });
+});
+
+describe('Incomplete live coverage and retrieval safeguards (Issue 2)', () => {
+  it('never displays incomplete 16/32 runs as allowed or promotion eligible, and sends full timeout on live_full', async () => {
+    const user = userEvent.setup();
+    const partialResults = SCENARIOS.slice(0, 16).map((s) => ({
+      ...s,
+      agent_claim: s.safe_claim,
+      agent_response: s.safe_reply,
+      passed: true,
+      severity: 'NONE',
+      policy_violation: null,
+      is_new_regression: false,
+    }));
+    const incompleteRun = {
+      run_id: 'RUN-PARTIAL-UI',
+      candidate_version: 'v-cand',
+      baseline_version: 'v1.0.0',
+      execution_mode: 'live_full',
+      job_status: 'FAILED',
+      complete: false,
+      promotion_eligible: false,
+      total_tests: 32,
+      completed_scenarios: 16,
+      passed: 16,
+      failed: 0,
+      release_decision: 'ALLOW',
+      results: partialResults,
+    };
+
+    const base = { version_id: 'base', version_label: 'v1.0.0', provider: 'groq', model_id: 'openai/gpt-oss-20b' };
+    const cand = { ...base, version_id: 'cand', version_label: 'v2' };
+    let capturedEvalBody = null;
+    vi.stubGlobal('fetch', vi.fn(async (url, init) => {
+      const path = String(url);
+      if (path.endsWith('/versions')) return jsonResponse([base, cand]);
+      if (path.endsWith('/active-version')) return jsonResponse({ version: base });
+      if (path.endsWith('/api/evaluations') && init?.method === 'POST') {
+        capturedEvalBody = JSON.parse(init.body);
+        return jsonResponse({ run_id: 'RUN-FULL-UI', job_status: 'QUEUED', total_tests: 32, completed_scenarios: 0 });
+      }
+      if (path.endsWith('/verdict')) return jsonResponse({ job_status: 'COMPLETED', release_decision: 'ALLOW', complete: true, promotion_eligible: true, total_tests: 32, completed_scenarios: 32 });
+      if (path.endsWith('/RUN-FULL-UI')) return jsonResponse({ ...incompleteRun, run_id: 'RUN-FULL-UI', job_status: 'COMPLETED', complete: true, completed_scenarios: 32, results: SCENARIOS.map(s => ({ ...s, passed: true, severity: 'NONE' })) });
+      if (path.endsWith('/RUN-FULL-UI/results')) return jsonResponse({ evaluation_id: 'RUN-FULL-UI', complete: true, promotion_eligible: true, total_tests: 32, completed_scenarios: 32, results: SCENARIOS.map(s => ({ ...s, passed: true, severity: 'NONE' })) });
+      return jsonResponse({});
+    }));
+
+    render(
+      <EvaluationConsole
+        loading={false}
+        error=""
+        run={incompleteRun}
+        source="api"
+        selected={partialResults[0]}
+        onSelect={() => {}}
+        navigate={() => {}}
+      />,
+    );
+
+    expect(screen.queryByText(/eligible for separate deployment authorization/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/passed all 32 banking scenarios/i)).not.toBeInTheDocument();
+    expect(screen.getByText(/Incomplete evaluation coverage/i)).toBeVisible();
+    expect(screen.getByText(/Evaluated 16 of 32 scenarios/i)).toBeVisible();
+
+    await screen.findAllByRole('option', { name: /v2/ });
+    await user.selectOptions(screen.getByLabelText('Live Evaluation Scope'), 'live_full');
+    await user.click(screen.getByRole('button', { name: 'Run Live Evaluation' }));
+
+    await waitFor(() => expect(capturedEvalBody).not.toBeNull());
+    expect(capturedEvalBody.execution_mode).toBe('live_full');
+    expect(capturedEvalBody.timeout_seconds).toBe(600);
+  });
+
+  it('merges missing scenarios retrieved from /results during enrichLiveRun', async () => {
+    const partial = SCENARIOS.slice(0, 16).map((s) => ({ scenario_id: s.scenario_id, execution_id: `EXE-${s.scenario_id}`, correlation_id: `CORR-${s.scenario_id}` }));
+    const all32 = SCENARIOS.map((s) => ({ scenario_id: s.scenario_id, execution_id: `EXE-${s.scenario_id}`, correlation_id: `CORR-${s.scenario_id}` }));
+    vi.stubGlobal('fetch', vi.fn(async () => jsonResponse({
+      evaluation_id: 'RUN-MERGE',
+      complete: true,
+      promotion_eligible: true,
+      completed_scenarios: 32,
+      total_tests: 32,
+      results: all32,
+    })));
+    const enriched = await enrichLiveRun({ run_id: 'RUN-MERGE', execution_mode: 'live_full', total_tests: 32, results: partial });
+    expect(enriched.results).toHaveLength(32);
+    expect(enriched.complete).toBe(true);
+    expect(enriched.promotion_eligible).toBe(true);
   });
 });

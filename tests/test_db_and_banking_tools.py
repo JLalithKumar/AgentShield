@@ -130,7 +130,11 @@ def test_safe_forward_migration_on_legacy_sqlite(tmp_path):
     assert set(EXPECTED_TABLES) <= tables
 
     eval_cols = {c["name"] for c in inspector.get_columns("evaluation_runs")}
-    assert {"user_id", "agent_id", "execution_mode", "job_status", "candidate_config_hash"} <= eval_cols
+    assert {"user_id", "created_at", "agent_id", "execution_mode", "job_status", "candidate_config_hash"} <= eval_cols
+    assert any(
+        index["name"] == "ix_eval_user_created" and index["column_names"] == ["user_id", "created_at"]
+        for index in inspector.get_indexes("evaluation_runs")
+    )
 
     rcp_cols = {c["name"] for c in inspector.get_columns("banking_tool_receipts")}
     assert {

@@ -20,6 +20,9 @@ jobs:
   backend:
     name: Backend, Evaluator & Release Gate Tests
     runs-on: ubuntu-latest
+    env:
+      APP_ENV: test
+      DATABASE_URL: "sqlite:///:memory:"
 
     steps:
       - uses: actions/checkout@v4
@@ -32,6 +35,7 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
+          python -m pip check
 
       - name: Verify duplicated package parity
         run: python -m pytest tests/test_evaluator_v2.py -k test_duplicated_packages_parity -q
@@ -41,7 +45,11 @@ jobs:
           python -m pytest tests/test_release_gate.py tests/test_audit.py tests/test_ci_release_gate_script.py tests/test_release_governance_and_e2e.py -q
 
       - name: Run full backend & evaluator test suite
+        # DB-backed tests each bind startup, requests, and workers to a fresh SQLite file.
         run: python -m pytest -m "not live_llm" -q
+
+      - name: Run extended synthetic safety benchmark
+        run: python -m backend.app.runner.extended_benchmark --strict
 
   frontend:
     name: Frontend Tests and Build

@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 import logging
 from pathlib import Path
+from threading import Lock
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
@@ -8,7 +9,7 @@ from fastapi.staticfiles import StaticFiles
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from backend.app.core.config import settings
-from backend.app.database.session import SessionLocal, engine, init_db
+from backend.app.database import session as database
 from backend.app.api.health import router as health_router
 from backend.app.api.evaluations import router as evaluations_router
 from backend.app.api.scenarios import router as scenarios_router
@@ -27,38 +28,35 @@ from backend.app.services.evaluation_service import (
 )
 
 logger = logging.getLogger(__name__)
+_lifespan_lock = Lock()
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Validate cloud security prerequisites, sync schema, recover interrupted jobs, and drain cleanly."""
-    depth = int(getattr(app.state, "_lifespan_depth", 0) or 0) + 1
-    app.state._lifespan_depth = depth
-
-    if depth == 1:
-        settings.validate_cloud_configuration()
-        prepare_evaluation_workers()
-
-        init_db()
-        boot_db = SessionLocal()
-        try:
-            recovered = mark_interrupted_jobs_incomplete(boot_db)
-            if recovered:
-                logger.warning("Marked %d interrupted evaluation job(s) incomplete at startup.", recovered)
-        finally:
-            boot_db.close()
+    with _lifespan_lock:
+        depth = getattr(app.state, "_lifespan_depth", 0)
+        if depth == 0:
+            settings.validate_cloud_configuration()
+            database.init_db()
+            with database.SessionLocal() as boot_db:
+                recovered = mark_interrupted_jobs_incomplete(boot_db)
+                if recovered:
+                    logger.warning("Marked %d interrupted evaluation job(s) incomplete at startup.", recovered)
+            prepare_evaluation_workers()
+        # A failed startup must not make a later lifespan skip initialization or recovery.
+        app.state._lifespan_depth = depth + 1
 
     try:
         yield
     finally:
-        remaining = max(0, int(getattr(app.state, "_lifespan_depth", 1) or 1) - 1)
-        app.state._lifespan_depth = remaining
-        if remaining == 0:
-            shutdown_evaluation_workers(SessionLocal)
-            try:
-                engine.dispose()
-            except Exception as exc:
-                logger.warning(f"Database engine disposal warning: {exc}")
+        with _lifespan_lock:
+            app.state._lifespan_depth -= 1
+            if app.state._lifespan_depth == 0:
+                try:
+                    shutdown_evaluation_workers(database.SessionLocal)
+                finally:
+                    database.dispose_db()
 
 
 app = FastAPI(
